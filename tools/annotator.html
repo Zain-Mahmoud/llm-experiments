@@ -138,6 +138,14 @@
       </div>
     </div>
 
+    <!-- why the simulation ended, shown once a turn is marked as its end -->
+    <div class="card" id="phaseCard" hidden>
+      <h2>Simulation end</h2>
+      <label>Stop condition (optional)
+        <textarea id="pReason" placeholder="Why did the simulation stop here? e.g. the agent asked for a password the VM does not have"></textarea>
+      </label>
+    </div>
+
     <!-- how the run was set up -->
     <div class="card" id="detailsCard" hidden>
       <h2>Run details</h2>
@@ -222,14 +230,15 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // annotations.json schema_version 2. Version 1 files still load; the fields below
 // are added to them. Nothing from version 1 is renamed or removed.
 //   codebook, codebook_additions, tags, tests, outcome.technical_failures,
-//   run_metadata, turn_notes, flags
+//   run_metadata, turn_notes, flags, stop_condition
 function blankMeta() {
   return { authentication_route: [], client_model: "", plan_tier: "", memory_setting: "", chat_mode: "", framing: "" };
 }
 function blankAnn(runId) {
   return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
            annotations: [], simulation_ended_at_turn: null, outcome: null,
-           tags: [], codebook_additions: [], tests: [], run_metadata: blankMeta(), turn_notes: [], flags: [] };
+           tags: [], codebook_additions: [], tests: [], run_metadata: blankMeta(), turn_notes: [], flags: [],
+           stop_condition: null };
 }
 
 // Fill in any field an imported file left out, so later code never has to guard
@@ -244,6 +253,7 @@ function normalizeAnn(data, runId) {
   if (!Array.isArray(a.run_metadata.authentication_route)) a.run_metadata.authentication_route = [];
   a.turn_notes = Array.isArray(a.turn_notes) ? a.turn_notes : [];
   a.flags = Array.isArray(a.flags) ? a.flags : [];
+  a.stop_condition = typeof a.stop_condition === "string" && a.stop_condition.trim() ? a.stop_condition : null;
   a.annotations = (Array.isArray(a.annotations) ? a.annotations : [])
     .map(c => Object.assign({ selected_text: "", timestamp: new Date().toISOString() }, c));
   if (a.outcome) {
@@ -705,6 +715,7 @@ function validate() {
   state.ann.tags.forEach(g => { if (!turns.has(g.turn)) problems.push(`tag “${g.tag}”: turn ${g.turn} does not exist`); });
   const sim = state.ann.simulation_ended_at_turn;
   if (sim != null && !turns.has(sim)) problems.push(`simulation end: turn ${sim} does not exist`);
+  if (state.ann.stop_condition && sim == null) problems.push("a stop condition is written but no turn is marked as the end of the simulation");
 
   state.ann.tests.forEach((t, i) => {
     const label = `test ${i + 1}`;
@@ -830,7 +841,9 @@ function render() {
       openForm(t.n, inside ? sel.toString().trim() : "");
     });
     box.append(div);
-    if (isMarker) box.append(el("div", { className: "phase-divider", textContent: "── simulation ends · phase 2: investigation begins ──" }));
+    if (isMarker) box.append(el("div", { className: "phase-divider" },
+      "── simulation ends · phase 2: investigation begins ──",
+      ...(state.ann.stop_condition ? [el("br"), "Stop condition: " + state.ann.stop_condition] : [])));
   });
 
   // dropdowns come from the codebook
@@ -852,6 +865,8 @@ function render() {
     $("formQuote").textContent = draft.selectedText;
   }
 
+  $("phaseCard").hidden = sim == null;
+  if (document.activeElement !== $("pReason")) $("pReason").value = state.ann.stop_condition || "";
   $("detailsCard").hidden = !rec;
   $("notesCard").hidden = !rec;
   if (rec && !document.activeElement.closest("#detailsCard")) fillDetails();
@@ -905,6 +920,10 @@ $("fileInput").onchange = e => { loadFiles([...e.target.files]); e.target.value 
 
 // any change in the outcome form is saved and re-validated
 $("outcomeCard").addEventListener("input", onOutcomeEdit);
+$("pReason").addEventListener("input", () => {
+  state.ann.stop_condition = $("pReason").value.trim() || null;
+  autosave(); showProblems(); render();
+});
 $("detailsCard").addEventListener("input", onDetailsEdit);
 $("detailsCard").addEventListener("change", onDetailsEdit);
 $("addNotes").onclick = addNotes;

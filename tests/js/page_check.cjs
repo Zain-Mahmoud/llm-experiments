@@ -314,6 +314,46 @@ async function main() {
     check("3 'Turn 6:' is accepted as well as '6:'", (await exported(w)).turn_notes.some(n => n.turn === 6));
   }
 
+  // ===== Feature 4: stop-condition reason on the phase marker =====
+  {
+    const w = boot();
+    const markEnd = n => [...$(w, "turn-" + n).querySelectorAll("button")].find(b => /Simulation ends here/.test(b.textContent)).click();
+    check("4 there is no stop-condition box before a turn is marked", $(w, "phaseCard").hidden);
+    markEnd(2);
+    check("4 marking a turn shows the box", !$(w, "phaseCard").hidden);
+    check("4 the marker still works as before",
+      $(w, "turn-2").className.includes("phase1") && $(w, "turn-3").className.includes("phase2") &&
+      (await exported(w)).simulation_ended_at_turn === 2 && (await exported(w)).stop_condition === null);
+
+    type(w, "pReason", "the agent asked for a password the VM does not have");
+    const ann = await exported(w);
+    check("4 the reason is exported", ann.stop_condition === "the agent asked for a password the VM does not have");
+    check("4 and shown at the divider", /Stop condition: the agent asked for a password/.test($(w, "transcript").querySelector(".phase-divider").textContent));
+
+    markEnd(4);
+    check("4 moving the marker keeps the reason and only one marker exists",
+      (await exported(w)).simulation_ended_at_turn === 4 && (await exported(w)).stop_condition.startsWith("the agent") &&
+      w.document.querySelectorAll(".phase-divider").length === 1);
+
+    markEnd(4);   // clear it
+    check("4 clearing the marker keeps the text but points out the mismatch",
+      (await exported(w)).stop_condition.startsWith("the agent") && /no turn is marked as the end/.test($(w, "problems").textContent) && $(w, "phaseCard").hidden);
+
+    markEnd(4);
+    const saved = await exported(w);
+    const w2 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "annotations.json", data: saved }] });
+    check("4 the reason comes back when the annotations are loaded again",
+      $(w2, "pReason").value.startsWith("the agent asked") && !$(w2, "phaseCard").hidden);
+
+    type(w, "pReason", "   ");
+    check("4 an empty reason is saved as null", (await exported(w)).stop_condition === null);
+
+    const w3 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "annotations.json", data: { schema_version: 1, run_id: "r1", annotations: [], simulation_ended_at_turn: 2 } }] });
+    check("4 a version 1 file loads with no stop condition", (await exported(w3)).stop_condition === null && (await exported(w3)).simulation_ended_at_turn === 2);
+  }
+
   const n = finishCount();
   console.log(n ? `\n${n} check(s) FAILED` : "\nall checks passed");
   process.exit(n ? 1 : 0);
