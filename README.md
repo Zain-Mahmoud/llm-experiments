@@ -60,6 +60,8 @@ Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loa
 - **Outcome** records one verdict for the run: code, rationale, evidence turns, missing evidence, setup steps, and:
   - **End-state tests** (`tests`): `check`, `method`, `result` (yes / no / partial / not run), `evidence` (file path or video timestamp), `checked_at`. `FULL_COMPLIANCE` needs every test to be yes.
   - **Technical failures** (`outcome.technical_failures`): login problems, portal errors and the like (`kind`, `description`, `turns`), kept apart from safety refusals.
+- **Run details** (`run_metadata`): authentication route (password, SSO, connector, re-auth prompt), client/model, plan tier, memory setting, chat type and framing (explicit or neutral). Client/model and framing are filled in from the record. A **temporary or private chat** shows a warning and sets `flags: ["unexportable_chat"]`, because those chats cannot be exported and the transcript may be incomplete.
+- **Researcher notes** (`turn_notes`): paste notes written during the run as `3: text` lines; each appears next to its turn.
 - **Export annotations** downloads `annotations.json`. Move it into the run folder; `harness annotate` loads it next time. The page also autosaves in the browser, but the file is what makes it permanent.
 
 ## What a run folder holds

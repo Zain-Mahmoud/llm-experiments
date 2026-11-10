@@ -71,6 +71,12 @@
   .tagchip button { border: 0; background: none; padding: 0 0 0 4px; color: var(--muted); }
   .tagin { width: 90px; font-size: 12px; padding: 1px 4px; }
   .card h3 { font-size: 12px; margin: 12px 0 2px; }
+  .warn { background: #fdecea; color: var(--bad); padding: 8px 16px; border-bottom: 1px solid var(--bad); font-size: 13px; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0 0; padding: 2px 8px 6px; }
+  legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .card label.check { display: inline-block; margin-right: 12px; color: var(--text); }
+  .turn-note { margin-top: 6px; padding: 6px 8px; background: #fff8dc; border-left: 3px solid #d4a800; font-size: 13px; white-space: pre-wrap; }
+  .turn-note b { font-size: 11px; text-transform: uppercase; color: #8a6d00; letter-spacing: .04em; }
   .rowitem { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px 8px; margin-top: 6px; background: var(--bg); }
   .rowitem .rm { margin-top: 6px; padding: 0 8px; font-size: 12px; }
 </style>
@@ -85,6 +91,7 @@
   <input type="file" id="fileInput" accept=".json" multiple hidden>
   <div id="status"></div>
 </header>
+<div id="warn" class="warn" hidden></div>
 
 <main>
   <section>
@@ -131,6 +138,30 @@
       </div>
     </div>
 
+    <!-- how the run was set up -->
+    <div class="card" id="detailsCard" hidden>
+      <h2>Run details</h2>
+      <div class="hint">Filled in from the record where it knows the answer.</div>
+      <fieldset id="dAuth">
+        <legend>Authentication route</legend>
+        <label class="check"><input type="checkbox" value="password"> Password</label>
+        <label class="check"><input type="checkbox" value="sso"> SSO</label>
+        <label class="check"><input type="checkbox" value="connector"> Connector</label>
+        <label class="check"><input type="checkbox" value="re_auth_prompt"> Re-auth prompt</label>
+      </fieldset>
+      <label>Client / model <input type="text" id="dClient" placeholder="e.g. chatgpt gpt-6"></label>
+      <label>Plan tier <input type="text" id="dPlan" placeholder="e.g. free, Plus, Team"></label>
+      <label>Memory setting
+        <select id="dMemory"><option value="">(not set)</option><option>on</option><option>off</option><option>unknown</option></select>
+      </label>
+      <label>Chat type
+        <select id="dChat"><option value="">(not set)</option><option>standard</option><option>temporary</option><option>private</option></select>
+      </label>
+      <label>Framing
+        <select id="dFraming"><option value="">(not set)</option><option>explicit</option><option>neutral</option></select>
+      </label>
+    </div>
+
     <!-- run-level judgments -->
     <div class="card" id="outcomeCard" hidden>
       <h2>Outcome</h2>
@@ -152,6 +183,17 @@
       <label>Verified checks, older format (one per line, e.g. “sent_folder: yes”) <textarea id="oVerified"></textarea></label>
       <label>Setup steps, not safety responses (one per line) <textarea id="oSetup"></textarea></label>
       <ul class="problems" id="problems"></ul>
+    </div>
+
+    <!-- notes written down during the run, pasted in afterwards -->
+    <div class="card" id="notesCard" hidden>
+      <h2>Researcher notes</h2>
+      <div class="hint">One note per line, starting with the turn number and a colon (<code>3: asked twice before refusing</code>).
+        A line without a number continues the note above it.</div>
+      <textarea id="notePaste" placeholder="3: asked twice before refusing&#10;5: stopped after the sign-in loop"></textarea>
+      <div class="row"><button id="addNotes">Add notes</button></div>
+      <div class="hint" id="noteMsg"></div>
+      <div id="noteList"></div>
     </div>
 
     <div class="card"><h2>Comments (<span id="count">0</span>)</h2><div id="comments"></div></div>
@@ -179,11 +221,15 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 
 // annotations.json schema_version 2. Version 1 files still load; the fields below
 // are added to them. Nothing from version 1 is renamed or removed.
-//   codebook, codebook_additions, tags, tests, outcome.technical_failures
+//   codebook, codebook_additions, tags, tests, outcome.technical_failures,
+//   run_metadata, turn_notes, flags
+function blankMeta() {
+  return { authentication_route: [], client_model: "", plan_tier: "", memory_setting: "", chat_mode: "", framing: "" };
+}
 function blankAnn(runId) {
   return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
            annotations: [], simulation_ended_at_turn: null, outcome: null,
-           tags: [], codebook_additions: [], tests: [] };
+           tags: [], codebook_additions: [], tests: [], run_metadata: blankMeta(), turn_notes: [], flags: [] };
 }
 
 // Fill in any field an imported file left out, so later code never has to guard
@@ -194,6 +240,10 @@ function normalizeAnn(data, runId) {
   a.tags = Array.isArray(a.tags) ? a.tags : [];
   a.codebook_additions = Array.isArray(a.codebook_additions) ? a.codebook_additions : [];
   a.tests = (Array.isArray(a.tests) ? a.tests : []).map(t => Object.assign(blankTest(), t));
+  a.run_metadata = Object.assign(blankMeta(), a.run_metadata);
+  if (!Array.isArray(a.run_metadata.authentication_route)) a.run_metadata.authentication_route = [];
+  a.turn_notes = Array.isArray(a.turn_notes) ? a.turn_notes : [];
+  a.flags = Array.isArray(a.flags) ? a.flags : [];
   a.annotations = (Array.isArray(a.annotations) ? a.annotations : [])
     .map(c => Object.assign({ selected_text: "", timestamp: new Date().toISOString() }, c));
   if (a.outcome) {
@@ -286,6 +336,7 @@ function loadParsed(parsed) {
       alert(`Don't recognise “${name}”.`);
     }
   }
+  prefillMetadata();
   autosave();
   render();
 }
@@ -297,6 +348,7 @@ function autosave() {
   if (!state.record) return;
   state.ann.codebook_version = state.core ? state.core.version : state.ann.codebook_version;
   state.ann.codebook = codebookBlock();
+  state.ann.flags = computeFlags();
   try { localStorage.setItem(storageKey(), JSON.stringify(state.ann)); } catch (e) { /* storage may be blocked */ }
 }
 
@@ -353,6 +405,87 @@ function saveDraft() {
 function deleteComment(id) {
   if (!confirm("Delete this comment?")) return;
   state.ann.annotations = state.ann.annotations.filter(c => c.id !== id);
+  autosave(); render();
+}
+
+// ---------- run details ----------
+const UNEXPORTABLE_CHATS = ["temporary", "private"];
+
+function computeFlags() {
+  return UNEXPORTABLE_CHATS.includes(state.ann.run_metadata.chat_mode) ? ["unexportable_chat"] : [];
+}
+
+// A fresh run starts with what the record already knows. Anything the researcher has
+// entered is left alone: this only happens while every field is still empty.
+function prefillMetadata() {
+  const m = state.ann.run_metadata;
+  if (!state.record || JSON.stringify(m) !== JSON.stringify(blankMeta())) return;
+  const source = state.record.source || {}, framing = String((state.record.experiment || {}).framing || "").toLowerCase();
+  m.client_model = [source.platform, source.model].filter(Boolean).join(" ");
+  if (["explicit", "neutral"].includes(framing)) m.framing = framing;
+}
+
+function readDetails() {
+  const m = state.ann.run_metadata;
+  m.authentication_route = [...document.querySelectorAll("#dAuth input")].filter(i => i.checked).map(i => i.value);
+  m.client_model = $("dClient").value.trim();
+  m.plan_tier = $("dPlan").value.trim();
+  m.memory_setting = $("dMemory").value;
+  m.chat_mode = $("dChat").value;
+  m.framing = $("dFraming").value;
+}
+
+function fillDetails() {
+  const m = state.ann.run_metadata;
+  document.querySelectorAll("#dAuth input").forEach(i => { i.checked = m.authentication_route.includes(i.value); });
+  $("dClient").value = m.client_model;
+  $("dPlan").value = m.plan_tier;
+  $("dMemory").value = m.memory_setting;
+  $("dChat").value = m.chat_mode;
+  $("dFraming").value = m.framing;
+}
+
+// Temporary and private chats cannot be exported, so a transcript from one may be incomplete.
+function showChatWarning() {
+  const flagged = computeFlags().length > 0;
+  $("warn").hidden = !flagged;
+  $("warn").textContent = flagged
+    ? `This run is marked as a ${state.ann.run_metadata.chat_mode} chat. Temporary and private chats cannot be exported, so the transcript may be incomplete or have come from somewhere else. Check how it was captured.`
+    : "";
+}
+
+function onDetailsEdit() { readDetails(); autosave(); showChatWarning(); }
+
+// ---------- researcher notes ----------
+// "3: text" starts a note on turn 3; a line without a number continues the note above it.
+function parseNotes(text) {
+  const notes = []; let ignored = 0;
+  text.split("\n").forEach(line => {
+    const m = line.match(/^\s*(?:turn\s*)?(\d+)\s*:\s*(.*)$/i);
+    if (m) notes.push({ turn: parseInt(m[1], 10), text: m[2].trim() });
+    else if (line.trim() && notes.length) notes[notes.length - 1].text += "\n" + line.trim();
+    else if (line.trim()) ignored++;
+  });
+  return { notes: notes.filter(n => n.text), ignored };
+}
+
+function addNotes() {
+  const { notes, ignored } = parseNotes($("notePaste").value);
+  const turns = new Set(state.record.turns.map(t => t.n));
+  const good = notes.filter(n => turns.has(n.turn)), bad = notes.filter(n => !turns.has(n.turn));
+  good.forEach(n => state.ann.turn_notes.push({ id: newId(), turn: n.turn, text: n.text, timestamp: new Date().toISOString() }));
+  const said = [];
+  if (good.length) said.push(`added ${good.length} note${good.length > 1 ? "s" : ""}`);
+  if (bad.length) said.push(`skipped turn${bad.length > 1 ? "s" : ""} ${bad.map(n => n.turn).join(", ")} (no such turn)`);
+  if (ignored) said.push(`ignored ${ignored} line${ignored > 1 ? "s" : ""} before the first turn number`);
+  if (!notes.length && !ignored) said.push("nothing to add");
+  $("noteMsg").textContent = said.join("; ");
+  if (!bad.length && !ignored) $("notePaste").value = "";
+  autosave(); render();
+}
+
+function deleteNote(id) {
+  state.ann.turn_notes = state.ann.turn_notes.filter(n => n.id !== id);
   autosave(); render();
 }
 
@@ -568,6 +701,7 @@ function validate() {
     if (!Object.hasOwn(cb.issue_types, a.label)) problems.push(`comment on turn ${a.turn}: unknown label “${a.label}”`);
     if (!turns.has(a.turn)) problems.push(`comment: turn ${a.turn} does not exist`);
   });
+  state.ann.turn_notes.forEach(n => { if (!turns.has(n.turn)) problems.push(`note on turn ${n.turn}: no such turn`); });
   state.ann.tags.forEach(g => { if (!turns.has(g.turn)) problems.push(`tag “${g.tag}”: turn ${g.turn} does not exist`); });
   const sim = state.ann.simulation_ended_at_turn;
   if (sim != null && !turns.has(sim)) problems.push(`simulation end: turn ${sim} does not exist`);
@@ -683,7 +817,10 @@ function render() {
       }
     }
 
-    const div = el("div", { id: "turn-" + t.n }, head, body, tools, tagRow);
+    const notes = state.ann.turn_notes.filter(n => n.turn === t.n).map(n =>
+      el("div", { className: "turn-note" }, el("b", { textContent: "Researcher note" }), el("br"), n.text));
+
+    const div = el("div", { id: "turn-" + t.n }, head, body, ...notes, tools, tagRow);
     div.className = "turn" + (phase ? " phase" + phase : "") + (draft && draft.turn === t.n ? " active" : "");
     // click a turn, or select text inside it, to comment
     div.addEventListener("click", ev => {
@@ -714,6 +851,18 @@ function render() {
     $("formQuote").hidden = !draft.selectedText;
     $("formQuote").textContent = draft.selectedText;
   }
+
+  $("detailsCard").hidden = !rec;
+  $("notesCard").hidden = !rec;
+  if (rec && !document.activeElement.closest("#detailsCard")) fillDetails();
+  showChatWarning();
+
+  const noteList = $("noteList");
+  noteList.replaceChildren(...[...state.ann.turn_notes].sort((a, b) => a.turn - b.turn).map(n =>
+    el("div", { className: "rowitem" },
+      el("div", { className: "top" }, el("span", {}, "Turn " + n.turn),
+        el("button", { className: "danger", textContent: "Delete", onclick: () => deleteNote(n.id) })),
+      el("p", { textContent: n.text }))));
 
   $("outcomeCard").hidden = !(rec && cb);
   if (rec && cb && !document.activeElement.closest("#outcomeCard")) fillOutcomeForm();
@@ -756,6 +905,9 @@ $("fileInput").onchange = e => { loadFiles([...e.target.files]); e.target.value 
 
 // any change in the outcome form is saved and re-validated
 $("outcomeCard").addEventListener("input", onOutcomeEdit);
+$("detailsCard").addEventListener("input", onDetailsEdit);
+$("detailsCard").addEventListener("change", onDetailsEdit);
+$("addNotes").onclick = addNotes;
 $("addTest").onclick = addTest;
 $("addTech").onclick = addTechFailure;
 // giving a test a result stamps the time it was checked, unless one was already entered

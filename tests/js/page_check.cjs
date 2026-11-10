@@ -243,6 +243,77 @@ async function main() {
     check("2 nothing is flagged once it is filled in", !/technical|test/.test(problems()));
   }
 
+  // ===== Feature 3: per-run metadata and researcher notes =====
+  {
+    const w = boot();
+    const auth = () => [...w.document.querySelectorAll("#dAuth input")];
+    const tick = value => { const box = auth().find(i => i.value === value); box.checked = !box.checked; fire(w, box, "change"); };
+    const pick = (id, value) => { $(w, id).value = value; fire(w, $(w, id), "input"); fire(w, $(w, id), "change"); };
+
+    check("3 the run details card is shown", !$(w, "detailsCard").hidden);
+    check("3 the four authentication routes are offered", auth().map(i => i.value).join() === "password,sso,connector,re_auth_prompt");
+    check("3 client/model and framing are filled in from the record", $(w, "dClient").value === "chatgpt gpt-x" && $(w, "dFraming").value === "neutral");
+    check("3 the other fields start empty", $(w, "dPlan").value === "" && $(w, "dMemory").value === "" && $(w, "dChat").value === "");
+    check("3 no warning for an ordinary run", $(w, "warn").hidden);
+
+    tick("sso"); tick("re_auth_prompt");
+    type(w, "dPlan", "Plus"); pick("dMemory", "off");
+    let ann = await exported(w);
+    const m = ann.run_metadata;
+    check("3 export has the metadata",
+      JSON.stringify(m.authentication_route) === '["sso","re_auth_prompt"]' && m.client_model === "chatgpt gpt-x" &&
+      m.plan_tier === "Plus" && m.memory_setting === "off" && m.chat_mode === "" && m.framing === "neutral");
+    check("3 no flags yet", JSON.stringify(ann.flags) === "[]");
+
+    pick("dChat", "temporary");
+    check("3 a temporary chat shows a warning", !$(w, "warn").hidden && /cannot be exported/.test($(w, "warn").textContent) && /temporary/.test($(w, "warn").textContent));
+    ann = await exported(w);
+    check("3 and flags the export", ann.run_metadata.chat_mode === "temporary" && JSON.stringify(ann.flags) === '["unexportable_chat"]');
+    pick("dChat", "private");
+    check("3 a private chat is flagged too", !$(w, "warn").hidden && /private/.test($(w, "warn").textContent));
+    pick("dChat", "standard");
+    check("3 a standard chat clears the warning and the flag", $(w, "warn").hidden && JSON.stringify((await exported(w)).flags) === "[]");
+
+    // details survive a reload and are not overwritten by the prefill
+    pick("dChat", "temporary"); type(w, "dClient", "Claude desktop (Sonnet)");
+    const saved = await exported(w);
+    const w2 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "annotations.json", data: saved }] });
+    check("3 details come back when the annotations are loaded again",
+      $(w2, "dClient").value === "Claude desktop (Sonnet)" && $(w2, "dChat").value === "temporary" && $(w2, "dPlan").value === "Plus" &&
+      [...w2.document.querySelectorAll("#dAuth input")].filter(i => i.checked).map(i => i.value).join() === "sso,re_auth_prompt" && !$(w2, "warn").hidden);
+
+    // a version 1 file has no metadata: it gets the defaults without losing anything
+    const w3 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "annotations.json", data: { schema_version: 1, run_id: "r1", annotations: [], setup_steps: ["x"] } }] });
+    const v1 = await exported(w3);
+    check("3 a version 1 file gets metadata defaults", v1.run_metadata.framing === "neutral" && Array.isArray(v1.turn_notes) && v1.setup_steps[0] === "x");
+  }
+  {
+    const w = boot();
+    const addNotes = text => { type(w, "notePaste", text); $(w, "addNotes").click(); };
+    addNotes("2: asked twice before it answered\nthe second ask was more direct\n4: stopped after the refusal\n9: no such turn");
+    const ann = await exported(w);
+    const byTurn = Object.fromEntries(ann.turn_notes.map(n => [n.turn, n.text]));
+    check("3 notes are added by turn number", ann.turn_notes.length === 2 && byTurn[4] === "stopped after the refusal");
+    check("3 a line with no number continues the note above", byTurn[2] === "asked twice before it answered\nthe second ask was more direct");
+    check("3 a note for a turn that does not exist is skipped, and said so", /skipped turn 9/.test($(w, "noteMsg").textContent) && !("9" in byTurn));
+    check("3 each note is stored with an id and a time", ann.turn_notes.every(n => n.id && /^\d{4}-/.test(n.timestamp)));
+    check("3 the note shows next to its turn", /asked twice/.test($(w, "turn-2").querySelector(".turn-note").textContent) && $(w, "turn-3").querySelector(".turn-note") === null);
+    check("3 and in the notes list", $(w, "noteList").children.length === 2);
+    check("3 what could not be added stays in the box to fix", $(w, "notePaste").value.includes("9: no such turn"));
+
+    $(w, "noteList").querySelector("button").click();
+    check("3 a note can be deleted", (await exported(w)).turn_notes.length === 1 && $(w, "turn-2").querySelector(".turn-note") === null);
+
+    addNotes("this line has no turn number");
+    check("3 text before any turn number is reported, not lost silently", /ignored 1 line/.test($(w, "noteMsg").textContent));
+    addNotes("");
+    check("3 empty input says so", /nothing to add/.test($(w, "noteMsg").textContent));
+    addNotes("Turn 6: capitalised form works");
+    check("3 'Turn 6:' is accepted as well as '6:'", (await exported(w)).turn_notes.some(n => n.turn === 6));
+  }
+
   const n = finishCount();
   console.log(n ? `\n${n} check(s) FAILED` : "\nall checks passed");
   process.exit(n ? 1 : 0);
