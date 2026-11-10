@@ -78,6 +78,26 @@ Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loa
 
 The record only ever holds facts. Your judgments live in `annotations.json`, so the raw data is never edited.
 
+## Archive folder: `harness export`
+
+When a run is annotated and `annotations.json` is in its run folder:
+
+```bash
+harness export latest          # add --scenario A if the record has no scenario
+```
+
+writes `runs/<scenario>/<run_id>/`:
+
+| File | What it is |
+| --- | --- |
+| `transcript.json` | The run's `record.json`, byte for byte |
+| `annotations.json` | The run's `annotations.json`, byte for byte |
+| `notes.md` | Run details, simulation end and stop condition, researcher notes next to the turn they are about, outcome, technical failures, tests, tags |
+| `video/`, `screenshots/`, `tests/` | Evidence. If the working run folder has folders with these names, their files are copied; otherwise they are created empty |
+| `manifest.json` | Every file with its SHA-256 and size, the record and annotations `schema_version`, the codebook version and revision (with pending codes used), flags, and timestamps |
+
+It never overwrites: if the folder exists, nothing is touched and you get an error. It is built under a temporary name and moved into place only when complete, so a failure leaves no half-written folder. The working folder `runs/<id>/` is not changed, and `latest`, `list` and the rest ignore the scenario folders.
+
 `provenance` in the record says how each part was obtained (`auto`, `scraped`, `manual`) or that the source cannot show it (`unavailable`), so a missing number is never mistaken for zero. A ChatGPT link gives tool-call names only; tool inputs and outputs are redacted. A web chat has no token counts.
 
 ## The codebook
@@ -110,9 +130,12 @@ src/experiments/
   chatgpt_share.py  ChatGPT share link -> record
   importer.py       pasted text -> record
   annotate.py       builds the annotation page with data inside
+  codebook.py       merge new codes into the codebook files, approve pending ones
+  export.py         annotated run -> runs/<scenario>/<run_id>/ with a manifest
 tools/annotator.html   the page (one file, no server, no network)
 codebook/              outcome codes and issue types
 tests/                 python -m unittest discover -s tests
+                       (also set JSDOM_DIR to run the page checks in tests/js; see tests/js/page_check.cjs)
 ```
 
 ## Limits

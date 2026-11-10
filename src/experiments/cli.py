@@ -24,6 +24,7 @@ from .annotate import open_page
 from .capture import write_record
 from .chatgpt_share import import_share_link, is_share_url
 from .codebook import approve, merge_additions
+from .export import export_run
 from .harness import (
     append_note,
     build_metrics,
@@ -84,6 +85,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("run")
     p.add_argument("--no-open", action="store_true", help="Write the page but don't open a browser.")
     p.set_defaults(handler=_cmd_annotate)
+
+    p = sub.add_parser("export", help="Write an annotated run to runs/<scenario>/<run_id>/ (never overwrites).")
+    p.add_argument("run")
+    p.add_argument("--scenario", help="Only needed when the record has no scenario.")
+    p.set_defaults(handler=_cmd_export)
 
     p = sub.add_parser("codebook", help="Merge new codes made in the annotation page, or approve pending ones.")
     cb = p.add_subparsers(dest="codebook_command", required=True)
@@ -194,6 +200,21 @@ def _cmd_import(args) -> int:
     if not record.experiment.scenario:
         print("  warning: no scenario set (pass --scenario)")
     print(f"Annotate with:  harness annotate {run_dir.name}")
+    return 0
+
+
+def _cmd_export(args) -> int:
+    run_dir = resolve_run(args.run)
+    target = export_run(run_dir, scenario=args.scenario)
+    manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+    print(f"exported {run_dir.name} to {target}")
+    print(f"  {len(manifest['files'])} files, listed with SHA-256 in manifest.json")
+    codebook = manifest["codebook"]
+    print(f"  coded with codebook v{codebook.get('version')} r{codebook.get('revision', '?')}")
+    if codebook.get("pending_used"):
+        print(f"  note: uses codes still pending review: {', '.join(codebook['pending_used'])}")
+    if manifest["flags"]:
+        print(f"  flags: {', '.join(manifest['flags'])}")
     return 0
 
 
