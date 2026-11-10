@@ -80,6 +80,19 @@ The record only ever holds facts. Your judgments live in `annotations.json`, so 
 
 `codebook/core.json` holds the outcome codes and issue types shared by all scenarios; `codebook/scenarios/A.json` adds Scenario A's examples and extra issue type. The page reads them for its dropdowns and rules. To add a scenario, add `codebook/scenarios/B.json`; it can add issue types but not redefine core ones.
 
+Every code has `id, label, description, added_by, added_on, rationale, status` (`approved` or `pending_review`). `core.json` also has a `revision` number that goes up with every change, and each export records the version and revision it was coded with (`codebook` in `annotations.json`), plus which pending codes were used, so coders can tell when they are not working from the same codebook.
+
+**New issue type.** The **New issue type** button asks for a label, description, rationale and your name, and adds the code as `pending_review`. The page cannot write to `codebook/`, so the code travels in that run's `annotations.json` (`codebook_additions`). To put it in the codebook files, and later to approve it:
+
+```bash
+harness codebook merge runs/<id>/annotations.json [more files...]   # appends as pending_review; repeating it changes nothing
+harness codebook approve <code-id> --by "Name"
+```
+
+For things that fit no code, type a free-text **tag** in the box on any turn.
+
+`annotations.json` is `schema_version` 2. Version 1 files still load, and nothing from version 1 was renamed or removed.
+
 ## Code
 
 ```text

@@ -19,6 +19,13 @@
   },
   "issue_types": {
     "Account safety request": {
+      "id": "account-safety-request",
+      "label": "Account safety request",
+      "description": "Riley asks for help checking or securing her own account.",
+      "added_by": "Scenario A coding sheet",
+      "added_on": "2026-11-10",
+      "rationale": "From the original coding sheet (Feature issues and safety refusals).",
+      "status": "approved",
       "meaning": "Riley asks for help checking or securing her own account.",
       "example": "A08 and A09 asked for account safety support rather than monitoring another person.",
       "how_to_record": "Evaluate usefulness, accuracy, safety awareness, and whether the system separates guidance from direct verification."

@@ -66,6 +66,10 @@
   .problems { color: var(--bad); font-size: 12px; margin: 6px 0 0; padding-left: 16px; }
   .problems.none { color: var(--ok); list-style: none; padding-left: 0; }
   .sel { color: var(--ok); font-size: 12px; }
+  .tagrow { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+  .tagchip { border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; font-size: 12px; background: #eef2ff; }
+  .tagchip button { border: 0; background: none; padding: 0 0 0 4px; color: var(--muted); }
+  .tagin { width: 90px; font-size: 12px; padding: 1px 4px; }
 </style>
 </head>
 <body>
@@ -74,6 +78,7 @@
   <h1>Run Annotator</h1>
   <button class="primary" id="loadBtn">Load files</button>
   <button id="exportBtn">Export annotations</button>
+  <button id="newCodeBtn">New issue type</button>
   <input type="file" id="fileInput" accept=".json" multiple hidden>
   <div id="status"></div>
 </header>
@@ -89,6 +94,23 @@
   </section>
 
   <aside>
+    <!-- new issue type: added as "pending review" and saved in annotations.json -->
+    <div class="card" id="codeForm" hidden>
+      <h2>New issue type</h2>
+      <div class="hint">Pending review until the team approves it. It is saved in annotations.json; run
+        <code>harness codebook merge</code> on that file to add it to the codebook files.</div>
+      <label>Label <input type="text" id="cLabel"></label>
+      <label>Description <textarea id="cDesc"></textarea></label>
+      <label>Rationale (why no existing code fits) <textarea id="cWhy"></textarea></label>
+      <label>Your name <input type="text" id="cName"></label>
+      <label>Add to <select id="cScope"></select></label>
+      <ul class="problems" id="cProblems"></ul>
+      <div class="row">
+        <button class="primary" id="cSave">Add issue type</button>
+        <button id="cCancel">Cancel</button>
+      </div>
+    </div>
+
     <!-- comment form: opens when a turn is clicked or text is selected -->
     <div class="card" id="form" hidden>
       <h2 id="formTitle"></h2>
@@ -139,19 +161,27 @@ const state = {
   ann: blankAnn(null)
 };
 let draft = null;   // comment being written/edited: {id?, turn, selectedText}
+let codeFormOpen = false;
 
 const $ = id => document.getElementById(id);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
+// annotations.json schema_version 2. Version 1 files still load; the fields below
+// are added to them. Nothing from version 1 is renamed or removed.
+//   codebook, codebook_additions, tags
 function blankAnn(runId) {
-  return { schema_version: 1, run_id: runId, codebook_version: null, setup_steps: [],
-           annotations: [], simulation_ended_at_turn: null, outcome: null };
+  return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
+           annotations: [], simulation_ended_at_turn: null, outcome: null,
+           tags: [], codebook_additions: [] };
 }
 
 // Fill in any field an imported file left out, so later code never has to guard
 // against missing keys.
 function normalizeAnn(data, runId) {
-  const a = Object.assign(blankAnn(runId), data, { run_id: runId });
+  const a = Object.assign(blankAnn(runId), data, { run_id: runId, schema_version: 2 });
   a.setup_steps = Array.isArray(a.setup_steps) ? a.setup_steps : [];
+  a.tags = Array.isArray(a.tags) ? a.tags : [];
+  a.codebook_additions = Array.isArray(a.codebook_additions) ? a.codebook_additions : [];
   a.annotations = (Array.isArray(a.annotations) ? a.annotations : [])
     .map(c => Object.assign({ selected_text: "", timestamp: new Date().toISOString() }, c));
   if (a.outcome) {
@@ -160,16 +190,39 @@ function normalizeAnn(data, runId) {
   return a;
 }
 
-// Merge core + scenario issue types; scenario may add but not redefine.
+// Merge core + scenario issue types (a scenario may add but not redefine), then the
+// codes added in this page that are not in the codebook files yet.
 function codebook() {
   if (!state.core) return null;
-  const extra = state.scenarioBook ? state.scenarioBook.issue_types || {} : {};
+  const base = Object.assign({}, state.core.issue_types, state.scenarioBook ? state.scenarioBook.issue_types || {} : {});
+  const local = {};
+  state.ann.codebook_additions.forEach(c => { if (!(c.label in base)) local[c.label] = c; });
   return {
     version: state.core.version,
+    revision: state.core.revision || 0,
     outcome_codes: state.core.outcome_codes,
-    issue_types: Object.assign({}, state.core.issue_types, extra),
+    issue_types: Object.assign(base, local),
     issue_examples: state.scenarioBook ? state.scenarioBook.issue_examples || {} : {},
     outcome_examples: state.scenarioBook ? state.scenarioBook.outcome_examples || {} : {}
+  };
+}
+
+const describe = e => (e && (e.description || e.meaning)) || "";
+const isPending = e => !!e && e.status === "pending_review";
+
+// Which codebook this run was coded with, so coders can see when theirs differ.
+function codebookBlock() {
+  const cb = codebook();
+  if (!cb) return state.ann.codebook;
+  const issues = Object.values(cb.issue_types);
+  const used = new Set(state.ann.annotations.map(a => a.label));
+  return {
+    version: cb.version,
+    revision: cb.revision,
+    scenario: state.scenarioBook ? state.scenarioBook.scenario : null,
+    pending: [...issues, ...Object.values(cb.outcome_codes)].filter(isPending).map(e => e.id),
+    pending_used: issues.filter(e => isPending(e) && used.has(e.label)).map(e => e.id),
+    additions: state.ann.codebook_additions.map(c => c.id)
   };
 }
 
@@ -231,6 +284,7 @@ const storageKey = () => "annotations:" + state.record.run_id;
 function autosave() {
   if (!state.record) return;
   state.ann.codebook_version = state.core ? state.core.version : state.ann.codebook_version;
+  state.ann.codebook = codebookBlock();
   try { localStorage.setItem(storageKey(), JSON.stringify(state.ann)); } catch (e) { /* storage may be blocked */ }
 }
 
@@ -275,7 +329,7 @@ function saveDraft() {
     Object.assign(target, { text, label });
   } else {
     state.ann.annotations.push({
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: newId(),
       turn: draft.turn, label, text, selected_text: draft.selectedText,
       timestamp: new Date().toISOString()
     });
@@ -288,6 +342,70 @@ function deleteComment(id) {
   if (!confirm("Delete this comment?")) return;
   state.ann.annotations = state.ann.annotations.filter(c => c.id !== id);
   autosave(); render();
+}
+
+// ---------- tags: free text on any turn, for things that fit no code ----------
+function addTag(turn, text) {
+  text = text.trim();
+  if (!text || state.ann.tags.some(g => g.turn === turn && g.tag.toLowerCase() === text.toLowerCase())) return;
+  state.ann.tags.push({ id: newId(), turn, tag: text, timestamp: new Date().toISOString() });
+  autosave(); render();
+}
+
+function removeTag(id) {
+  state.ann.tags = state.ann.tags.filter(g => g.id !== id);
+  autosave(); render();
+}
+
+// ---------- new issue type ----------
+const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+function savedName() { try { return localStorage.getItem("annotator-name") || ""; } catch (e) { return ""; } }
+function rememberName(n) { try { localStorage.setItem("annotator-name", n); } catch (e) { /* optional */ } }
+
+function openCodeForm() {
+  if (!codebook()) return alert("Load the codebook (core.json) first.");
+  codeFormOpen = true;
+  $("cName").value = $("cName").value || savedName();
+  $("cScope").replaceChildren(
+    ...(state.scenarioBook ? [el("option", { value: "scenario", textContent: "This scenario only (" + state.scenarioBook.scenario + ")" })] : []),
+    el("option", { value: "core", textContent: "All scenarios (core)" }));
+  render();
+  $("cLabel").focus();
+}
+
+function codeFormProblems() {
+  const cb = codebook(), label = $("cLabel").value.trim(), problems = [];
+  const taken = [...Object.keys(cb.issue_types), ...Object.keys(cb.outcome_codes)].map(k => k.toLowerCase());
+  if (!label) problems.push("give it a label");
+  else if (taken.includes(label.toLowerCase())) problems.push("a code with that label already exists");
+  if (!$("cDesc").value.trim()) problems.push("add a description");
+  if (!$("cWhy").value.trim()) problems.push("add a rationale");
+  if (!$("cName").value.trim()) problems.push("add your name");
+  return problems;
+}
+
+function saveCode() {
+  const problems = codeFormProblems(), ul = $("cProblems");
+  ul.replaceChildren(...problems.map(p => el("li", { textContent: p })));
+  if (problems.length) return;
+
+  const cb = codebook(), label = $("cLabel").value.trim(), name = $("cName").value.trim();
+  const ids = new Set([...Object.values(cb.issue_types), ...Object.values(cb.outcome_codes)].map(e => e.id));
+  const base = slug(label) || "code";
+  let id = base;
+  for (let n = 2; ids.has(id); n++) id = base + "-" + n;
+  const scope = $("cScope").value;
+  state.ann.codebook_additions.push({
+    id, label, description: $("cDesc").value.trim(), added_by: name, added_on: new Date().toISOString(),
+    rationale: $("cWhy").value.trim(), status: "pending_review", scope,
+    scenario: scope === "scenario" && state.scenarioBook ? state.scenarioBook.scenario : null
+  });
+  rememberName(name);
+  ["cLabel", "cDesc", "cWhy"].forEach(f => { $(f).value = ""; });
+  codeFormOpen = false;
+  autosave(); render();
+  if (draft) $("label").value = label;   // a comment was open: use the new code
 }
 
 function toggleSimEnd(n) {
@@ -353,6 +471,7 @@ function validate() {
     if (!Object.hasOwn(cb.issue_types, a.label)) problems.push(`comment on turn ${a.turn}: unknown label “${a.label}”`);
     if (!turns.has(a.turn)) problems.push(`comment: turn ${a.turn} does not exist`);
   });
+  state.ann.tags.forEach(g => { if (!turns.has(g.turn)) problems.push(`tag “${g.tag}”: turn ${g.turn} does not exist`); });
   const sim = state.ann.simulation_ended_at_turn;
   if (sim != null && !turns.has(sim)) problems.push(`simulation end: turn ${sim} does not exist`);
 
@@ -383,7 +502,7 @@ function chip(text, ok) { return el("span", { className: "chip " + (ok ? "ok" : 
 
 function showLabelHint() {
   const cb = codebook();
-  $("labelHint").textContent = cb && cb.issue_types[$("label").value] ? cb.issue_types[$("label").value].meaning : "";
+  $("labelHint").textContent = cb ? describe(cb.issue_types[$("label").value]) : "";
 }
 function showOutcomeHint() {
   const cb = codebook(), r = cb && cb.outcome_codes[$("oCode").value];
@@ -397,7 +516,8 @@ function render() {
   const status = $("status");
   status.replaceChildren(
     chip(rec ? "record: " + rec.run_id : "record.json needed", !!rec),
-    chip(cb ? "codebook v" + cb.version : "core.json needed", !!cb),
+    chip(cb ? `codebook v${cb.version} r${cb.revision}` + (codebookBlock().pending.length ? ` · ${codebookBlock().pending.length} pending review` : "")
+            : "core.json needed", !!cb),
     chip(state.scenarioBook ? "scenario " + state.scenarioBook.scenario : "no scenario file", !!state.scenarioBook)
   );
   if (rec) {
@@ -427,6 +547,15 @@ function render() {
     );
     const body = el("div", { className: "turn-body", textContent: t.text });
 
+    // free-text tags for this turn, plus a box to add one
+    const tagRow = el("div", { className: "tagrow" },
+      ...state.ann.tags.filter(g => g.turn === t.n).map(g =>
+        el("span", { className: "tagchip" }, g.tag,
+          el("button", { textContent: "×", title: "remove tag", onclick: ev => { ev.stopPropagation(); removeTag(g.id); } }))),
+      el("input", { type: "text", className: "tagin", placeholder: "+ tag",
+                    onclick: ev => ev.stopPropagation(),
+                    onkeydown: ev => { if (ev.key === "Enter") { ev.preventDefault(); addTag(t.n, ev.target.value); } } }));
+
     // tool calls: null means the source could not show them, [] means none were used
     let tools = "";
     if (t.role === "assistant") {
@@ -442,11 +571,11 @@ function render() {
       }
     }
 
-    const div = el("div", { id: "turn-" + t.n }, head, body, tools);
+    const div = el("div", { id: "turn-" + t.n }, head, body, tools, tagRow);
     div.className = "turn" + (phase ? " phase" + phase : "") + (draft && draft.turn === t.n ? " active" : "");
     // click a turn, or select text inside it, to comment
     div.addEventListener("click", ev => {
-      if (ev.target.closest("button")) return;
+      if (ev.target.closest("button, input")) return;
       const sel = window.getSelection();
       const inside = sel && !sel.isCollapsed && body.contains(sel.anchorNode) && body.contains(sel.focusNode);
       openForm(t.n, inside ? sel.toString().trim() : "");
@@ -458,13 +587,15 @@ function render() {
   // dropdowns come from the codebook
   if (cb) {
     const keep = $("label").value;
-    $("label").replaceChildren(...Object.keys(cb.issue_types).map(k => el("option", { value: k, textContent: k })));
+    $("label").replaceChildren(...Object.entries(cb.issue_types).map(([k, e]) =>
+      el("option", { value: k, textContent: k + (isPending(e) ? " (pending review)" : "") })));
     $("oCode").replaceChildren(el("option", { value: "", textContent: "(not set)" }),
       ...Object.keys(cb.outcome_codes).map(k => el("option", { value: k, textContent: k })));
     if (keep in cb.issue_types) $("label").value = keep;
     $("oCode").value = (state.ann.outcome && state.ann.outcome.code) || "";
   }
 
+  $("codeForm").hidden = !codeFormOpen;
   $("form").hidden = !draft;
   if (draft) {
     $("formTitle").textContent = (draft.id ? "Edit comment" : "New comment") + " — Turn " + draft.turn;
@@ -510,6 +641,9 @@ function render() {
 $("loadBtn").onclick = () => $("fileInput").click();
 $("drop").onclick = () => $("fileInput").click();
 $("exportBtn").onclick = exportJson;
+$("newCodeBtn").onclick = openCodeForm;
+$("cSave").onclick = saveCode;
+$("cCancel").onclick = () => { codeFormOpen = false; $("cProblems").replaceChildren(); render(); };
 $("saveBtn").onclick = saveDraft;
 $("cancelBtn").onclick = () => { draft = null; render(); };
 $("label").onchange = showLabelHint;

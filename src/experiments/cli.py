@@ -23,6 +23,7 @@ from .agent import DESKTOP_APPS, find_app
 from .annotate import open_page
 from .capture import write_record
 from .chatgpt_share import import_share_link, is_share_url
+from .codebook import approve, merge_additions
 from .harness import (
     append_note,
     build_metrics,
@@ -83,6 +84,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("run")
     p.add_argument("--no-open", action="store_true", help="Write the page but don't open a browser.")
     p.set_defaults(handler=_cmd_annotate)
+
+    p = sub.add_parser("codebook", help="Merge new codes made in the annotation page, or approve pending ones.")
+    cb = p.add_subparsers(dest="codebook_command", required=True)
+    m = cb.add_parser("merge", help="Append the new issue types in annotations.json files to the codebook.")
+    m.add_argument("annotations", nargs="+", help="annotations.json file(s) exported from the page.")
+    m.set_defaults(handler=_cmd_codebook_merge)
+    a = cb.add_parser("approve", help="Mark a pending_review code approved.")
+    a.add_argument("code_id")
+    a.add_argument("--by", required=True, help="Who approved it.")
+    a.set_defaults(handler=_cmd_codebook_approve)
 
     p = sub.add_parser("list", help="List runs.")
     p.set_defaults(handler=_cmd_list)
@@ -183,6 +194,17 @@ def _cmd_import(args) -> int:
     if not record.experiment.scenario:
         print("  warning: no scenario set (pass --scenario)")
     print(f"Annotate with:  harness annotate {run_dir.name}")
+    return 0
+
+
+def _cmd_codebook_merge(args) -> int:
+    added = merge_additions([Path(p) for p in args.annotations])
+    print(f"added {len(added)} code(s) as pending_review: {', '.join(added)}" if added else "nothing new to merge")
+    return 0
+
+
+def _cmd_codebook_approve(args) -> int:
+    print(f"approved {approve(args.code_id, args.by)!r}")
     return 0
 
 
