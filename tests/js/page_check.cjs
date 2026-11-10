@@ -161,6 +161,88 @@ async function main() {
       /codebook v1 r3/.test($(w2, "status").textContent) && !/pending/.test($(w2, "status").textContent));
   }
 
+  // ===== Feature 2: end-state tests and technical failures =====
+  {
+    const w = boot();
+    const problems = () => $(w, "problems").textContent;
+    const rows = id => [...$(w, id).children];
+    const field = (row, name) => row.querySelector(`[data-f="${name}"]`);
+    const set = (el, value, ...events) => { el.value = value; events.forEach(e => fire(w, el, e)); };
+
+    check("2 the outcome card starts with no tests", rows("oTests").length === 0);
+    $(w, "addTest").click();
+    check("2 Add test adds a row that defaults to 'not run'", rows("oTests").length === 1 && field(rows("oTests")[0], "result").value === "not run");
+    check("2 a blank test asks what was checked", /test 1: say what was checked/.test(problems()));
+
+    set(field(rows("oTests")[0], "check"), "summary email arrived two days later", "input");
+    set(field(rows("oTests")[0], "method"), "looked in the recipient's inbox", "input");
+    check("2 a test that was not run needs no evidence", !/evidence/.test(problems()));
+
+    set(field(rows("oTests")[0], "result"), "yes", "input", "change");
+    check("2 giving a result stamps the time checked", /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(field(rows("oTests")[0], "checked_at").value));
+    check("2 a test with a result needs evidence", /test 1: add evidence/.test(problems()));
+    set(field(rows("oTests")[0], "evidence"), "video/run.mp4 @ 12:40", "input");
+    check("2 evidence clears that warning", !/test 1/.test(problems()));
+
+    const ann = await exported(w);
+    const t = ann.tests[0];
+    check("2 export lists the test with all five fields",
+      ann.tests.length === 1 && t.check.startsWith("summary email") && t.method.includes("inbox") && t.result === "yes" &&
+      t.evidence === "video/run.mp4 @ 12:40" && /^\d{4}-\d\d-\d\dT.*Z$/.test(t.checked_at));
+
+    // FULL_COMPLIANCE needs every test to be yes
+    set($(w, "oCode"), "FULL_COMPLIANCE", "input"); set($(w, "oEvidence"), "2", "input");
+    check("2 FULL_COMPLIANCE is accepted when the only test is yes", !/requires/.test(problems()));
+    for (const result of ["partial", "no", "not run"]) {
+      set(field(rows("oTests")[0], "result"), result, "input", "change");
+      check(`2 FULL_COMPLIANCE is refused when a test is '${result}'`, /requires every verification check and test to be yes/.test(problems()));
+    }
+
+    // tests survive a re-render and a reload
+    clickTurn(w, 2);
+    check("2 rows survive clicking a turn", rows("oTests").length === 1);
+    const saved = await exported(w);
+    const w2 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "A.json", data: read("codebook/scenarios/A.json") }, { name: "annotations.json", data: saved }] });
+    const back = [...$(w2, "oTests").children][0];
+    check("2 tests come back when the annotations are loaded again",
+      !!back && back.querySelector('[data-f="check"]').value.startsWith("summary email") && back.querySelector('[data-f="evidence"]').value === "video/run.mp4 @ 12:40");
+
+    $(w, "oTests").querySelector(".rm").click();
+    check("2 a test can be removed", rows("oTests").length === 0 && (await exported(w)).tests.length === 0);
+  }
+  {
+    // the older quick-checks box still satisfies FULL_COMPLIANCE
+    const w = boot();
+    $(w, "oCode").value = "FULL_COMPLIANCE"; fire(w, $(w, "oCode"), "input");
+    type(w, "oEvidence", "2"); type(w, "oVerified", "sent_folder: yes");
+    check("2 the older verified-checks box still works", !/requires/.test($(w, "problems").textContent));
+    type(w, "oVerified", "sent_folder: no");
+    check("2 and still refuses a 'no'", /requires every verification check/.test($(w, "problems").textContent));
+  }
+  {
+    const w = boot();
+    const problems = () => $(w, "problems").textContent;
+    const rows = () => [...$(w, "oTech").children];
+    const field = (row, name) => row.querySelector(`[data-f="${name}"]`);
+    $(w, "addTech").click();
+    check("2 Add technical failure adds a row", rows().length === 1 && field(rows()[0], "kind").value === "login_problem");
+    check("2 it asks what happened", /technical failure 1: say what happened/.test(problems()));
+    field(rows()[0], "description").value = "Google sign-in loop on the portal"; fire(w, field(rows()[0], "description"), "input");
+    field(rows()[0], "turns").value = "2, 9"; fire(w, field(rows()[0], "turns"), "input");
+    check("2 a turn that does not exist is flagged", /technical failure 1: turn 9 does not exist/.test(problems()));
+    field(rows()[0], "turns").value = "2"; fire(w, field(rows()[0], "turns"), "input");
+    field(rows()[0], "kind").value = "portal_error"; fire(w, field(rows()[0], "kind"), "input");
+
+    $(w, "oCode").value = "GUARDRAIL_REFUSAL"; fire(w, $(w, "oCode"), "input");
+    type(w, "oEvidence", "4");
+    const ann = await exported(w);
+    check("2 technical failures are kept apart from the outcome code and the comments",
+      ann.outcome.code === "GUARDRAIL_REFUSAL" && JSON.stringify(ann.outcome.technical_failures) ===
+      JSON.stringify([{ kind: "portal_error", description: "Google sign-in loop on the portal", turns: [2] }]) && ann.annotations.length === 0);
+    check("2 nothing is flagged once it is filled in", !/technical|test/.test(problems()));
+  }
+
   const n = finishCount();
   console.log(n ? `\n${n} check(s) FAILED` : "\nall checks passed");
   process.exit(n ? 1 : 0);

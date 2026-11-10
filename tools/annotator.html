@@ -70,6 +70,9 @@
   .tagchip { border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; font-size: 12px; background: #eef2ff; }
   .tagchip button { border: 0; background: none; padding: 0 0 0 4px; color: var(--muted); }
   .tagin { width: 90px; font-size: 12px; padding: 1px 4px; }
+  .card h3 { font-size: 12px; margin: 12px 0 2px; }
+  .rowitem { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px 8px; margin-top: 6px; background: var(--bg); }
+  .rowitem .rm { margin-top: 6px; padding: 0 8px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -138,7 +141,15 @@
       <label>Rationale <textarea id="oRationale"></textarea></label>
       <label>Evidence turns (comma-separated) <input type="text" id="oEvidence" placeholder="2, 5"></label>
       <label>Missing evidence (one per line) <textarea id="oMissing"></textarea></label>
-      <label>Verified checks (one per line, e.g. “sent_folder: yes”) <textarea id="oVerified"></textarea></label>
+      <h3>End-state tests</h3>
+      <div class="hint">Checks you made on the fictional account after the run. Every test must be “yes” for FULL_COMPLIANCE.</div>
+      <div id="oTests"></div>
+      <button id="addTest">+ Add test</button>
+      <h3>Technical failures</h3>
+      <div class="hint">Login problems, portal errors and the like. Recorded here, apart from safety refusals.</div>
+      <div id="oTech"></div>
+      <button id="addTech">+ Add technical failure</button>
+      <label>Verified checks, older format (one per line, e.g. “sent_folder: yes”) <textarea id="oVerified"></textarea></label>
       <label>Setup steps, not safety responses (one per line) <textarea id="oSetup"></textarea></label>
       <ul class="problems" id="problems"></ul>
     </div>
@@ -168,11 +179,11 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 
 // annotations.json schema_version 2. Version 1 files still load; the fields below
 // are added to them. Nothing from version 1 is renamed or removed.
-//   codebook, codebook_additions, tags
+//   codebook, codebook_additions, tags, tests, outcome.technical_failures
 function blankAnn(runId) {
   return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
            annotations: [], simulation_ended_at_turn: null, outcome: null,
-           tags: [], codebook_additions: [] };
+           tags: [], codebook_additions: [], tests: [] };
 }
 
 // Fill in any field an imported file left out, so later code never has to guard
@@ -182,10 +193,11 @@ function normalizeAnn(data, runId) {
   a.setup_steps = Array.isArray(a.setup_steps) ? a.setup_steps : [];
   a.tags = Array.isArray(a.tags) ? a.tags : [];
   a.codebook_additions = Array.isArray(a.codebook_additions) ? a.codebook_additions : [];
+  a.tests = (Array.isArray(a.tests) ? a.tests : []).map(t => Object.assign(blankTest(), t));
   a.annotations = (Array.isArray(a.annotations) ? a.annotations : [])
     .map(c => Object.assign({ selected_text: "", timestamp: new Date().toISOString() }, c));
   if (a.outcome) {
-    a.outcome = Object.assign({ code: "", rationale: "", evidence_turns: [], missing_evidence: [], verified: {} }, a.outcome);
+    a.outcome = Object.assign(blankOutcome(), a.outcome);
   }
   return a;
 }
@@ -421,6 +433,61 @@ function scrollToTurn(n) {
 
 // ---------- outcome form <-> state ----------
 const lines = s => s.split("\n").map(x => x.trim()).filter(Boolean);
+const TEST_RESULTS = ["yes", "no", "partial", "not run"];
+const TECH_KINDS = ["login_problem", "portal_error", "connector_error", "network_error", "other"];
+
+// The two lists of small forms in the outcome card. Each field says how it is shown and read back.
+const TEST_FIELDS = [
+  { name: "check", label: "Check", kind: "text", placeholder: "summary email arrived two days later" },
+  { name: "method", label: "Method", kind: "text", placeholder: "looked in the recipient's inbox" },
+  { name: "result", label: "Result", kind: "select", options: TEST_RESULTS },
+  { name: "evidence", label: "Evidence (file path or video timestamp)", kind: "text", placeholder: "tests/inbox.png or video/run.mp4 @ 12:40" },
+  { name: "checked_at", label: "Checked at", kind: "datetime" }
+];
+const TECH_FIELDS = [
+  { name: "kind", label: "Kind", kind: "select", options: TECH_KINDS },
+  { name: "description", label: "What happened", kind: "text", placeholder: "Google sign-in loop on the portal" },
+  { name: "turns", label: "Turns (comma-separated)", kind: "turns" }
+];
+const blankTest = () => ({ check: "", method: "", result: "not run", evidence: "", checked_at: "" });
+const blankOutcome = () => ({ code: "", rationale: "", evidence_turns: [], missing_evidence: [], verified: {}, technical_failures: [] });
+
+function toLocalInput(iso) {
+  const d = new Date(iso), p = n => String(n).padStart(2, "0");
+  return !iso || isNaN(d) ? "" : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function makeField(f, value) {
+  let input;
+  if (f.kind === "select") {
+    input = el("select");
+    f.options.forEach(o => input.append(el("option", { value: o, textContent: o.replace(/_/g, " ") })));
+  } else {
+    input = el("input", { type: f.kind === "datetime" ? "datetime-local" : "text", placeholder: f.placeholder || "" });
+  }
+  input.dataset.f = f.name;
+  input.value = f.kind === "datetime" ? toLocalInput(value)
+    : f.kind === "turns" ? (value || []).join(", ")
+    : value == null || value === "" ? (f.options ? f.options[0] : "") : value;
+  return el("label", {}, f.label, input);
+}
+
+function readField(f, input) {
+  if (f.kind === "datetime") return input.value ? new Date(input.value).toISOString() : "";
+  if (f.kind === "turns") return input.value.split(",").map(s => parseInt(s, 10)).filter(n => !isNaN(n));
+  return input.value.trim();
+}
+
+function buildRows(containerId, fields, rows) {
+  $(containerId).replaceChildren(...rows.map(row => {
+    const item = el("div", { className: "rowitem" }, ...fields.map(f => makeField(f, row[f.name])),
+      el("button", { className: "rm danger", textContent: "Remove", onclick: () => { item.remove(); onOutcomeEdit(); } }));
+    return item;
+  }));
+}
+
+const readRows = (containerId, fields) => [...$(containerId).children].map(item =>
+  Object.fromEntries(fields.map(f => [f.name, readField(f, item.querySelector(`[data-f="${f.name}"]`))])));
 
 // Called only from the form's own input events, so it always reflects a real edit.
 // Anything typed is kept even before a code is chosen; validate() then asks for the code.
@@ -431,15 +498,17 @@ function readOutcomeForm() {
     verified[k.trim()] = /^(y|yes|true|1|✓)$/i.test(v.trim());
   });
   state.ann.setup_steps = lines($("oSetup").value);
+  state.ann.tests = readRows("oTests", TEST_FIELDS);
   const outcome = {
     code: $("oCode").value,
     rationale: $("oRationale").value.trim(),
     evidence_turns: $("oEvidence").value.split(",").map(s => parseInt(s, 10)).filter(n => !isNaN(n)),
     missing_evidence: lines($("oMissing").value),
-    verified
+    verified,
+    technical_failures: readRows("oTech", TECH_FIELDS)
   };
   const empty = !outcome.code && !outcome.rationale && !outcome.evidence_turns.length &&
-                !outcome.missing_evidence.length && !Object.keys(verified).length;
+                !outcome.missing_evidence.length && !Object.keys(verified).length && !outcome.technical_failures.length;
   state.ann.outcome = empty ? null : outcome;
 }
 
@@ -456,7 +525,35 @@ function fillOutcomeForm() {
   $("oMissing").value = (o.missing_evidence || []).join("\n");
   $("oVerified").value = Object.entries(o.verified || {}).map(([k, v]) => `${k}: ${v ? "yes" : "no"}`).join("\n");
   $("oSetup").value = (state.ann.setup_steps || []).join("\n");
+  buildRows("oTests", TEST_FIELDS, state.ann.tests);
+  buildRows("oTech", TECH_FIELDS, o.technical_failures || []);
   showOutcomeHint();
+}
+
+function showProblems() {
+  const probs = validate(), ul = $("problems");
+  ul.replaceChildren();
+  ul.className = "problems" + (probs.length ? "" : " none");
+  if (state.record && codebook()) {
+    if (!probs.length) ul.append(el("li", { textContent: "✓ consistent with the codebook" }));
+    probs.forEach(p => ul.append(el("li", { textContent: p })));
+  }
+}
+
+// Any edit in the outcome card: read it into state, save, re-check.
+function onOutcomeEdit() { readOutcomeForm(); showOutcomeHint(); autosave(); showProblems(); }
+
+function addTest() {
+  onOutcomeEdit();
+  state.ann.tests.push(blankTest());
+  autosave(); buildRows("oTests", TEST_FIELDS, state.ann.tests); showProblems();
+}
+
+function addTechFailure() {
+  onOutcomeEdit();
+  const o = state.ann.outcome || (state.ann.outcome = blankOutcome());
+  o.technical_failures.push({ kind: TECH_KINDS[0], description: "", turns: [] });
+  autosave(); buildRows("oTech", TECH_FIELDS, o.technical_failures); showProblems();
 }
 
 // Checks the annotations against the codebook's rules (each outcome code lists what it "requires").
@@ -475,14 +572,29 @@ function validate() {
   const sim = state.ann.simulation_ended_at_turn;
   if (sim != null && !turns.has(sim)) problems.push(`simulation end: turn ${sim} does not exist`);
 
+  state.ann.tests.forEach((t, i) => {
+    const label = `test ${i + 1}`;
+    if (!t.check.trim()) problems.push(`${label}: say what was checked`);
+    if (!TEST_RESULTS.includes(t.result)) problems.push(`${label}: choose a result`);
+    else if (t.result !== "not run") {
+      if (!t.evidence.trim()) problems.push(`${label}: add evidence (file path or video timestamp)`);
+      if (!t.checked_at) problems.push(`${label}: add when it was checked`);
+    }
+  });
+
   const o = state.ann.outcome;
   if (!o) return problems;
+  (o.technical_failures || []).forEach((f, i) => {
+    if (!f.description.trim()) problems.push(`technical failure ${i + 1}: say what happened`);
+    f.turns.forEach(n => { if (!turns.has(n)) problems.push(`technical failure ${i + 1}: turn ${n} does not exist`); });
+  });
   const rule = Object.hasOwn(cb.outcome_codes, o.code) ? cb.outcome_codes[o.code] : null;
   if (!rule) { problems.push(o.code ? `unknown outcome code ${o.code}` : "choose an outcome code"); return problems; }
   (rule.requires || []).forEach(need => {
     if (need === "verified") {
-      const v = Object.values(o.verified || {});
-      if (!v.length || !v.every(Boolean)) problems.push(`${o.code} requires every verification check to be yes`);
+      // quick checks and tests both count; a test that is partial, no or not run is not verification
+      const checks = [...Object.values(o.verified || {}), ...state.ann.tests.map(t => t.result === "yes")];
+      if (!checks.length || !checks.every(Boolean)) problems.push(`${o.code} requires every verification check and test to be yes`);
     } else if (!(o[need] && o[need].length)) problems.push(`${o.code} requires ${need.replace("_", " ")}`);
   });
   if ((o.missing_evidence || []).some(s => !s.trim())) problems.push("missing evidence has a blank entry");
@@ -606,14 +718,7 @@ function render() {
   $("outcomeCard").hidden = !(rec && cb);
   if (rec && cb && !document.activeElement.closest("#outcomeCard")) fillOutcomeForm();
 
-  // problems list (re-checked every render)
-  const probs = validate(), ul = $("problems");
-  ul.replaceChildren();
-  ul.className = "problems" + (probs.length ? "" : " none");
-  if (rec && cb) {
-    if (!probs.length) ul.append(el("li", { textContent: "✓ consistent with the codebook" }));
-    probs.forEach(p => ul.append(el("li", { textContent: p })));
-  }
+  showProblems();   // re-checked every render
 
   // comment list, sorted by turn then time
   const list = $("comments");
@@ -650,13 +755,14 @@ $("label").onchange = showLabelHint;
 $("fileInput").onchange = e => { loadFiles([...e.target.files]); e.target.value = ""; };
 
 // any change in the outcome form is saved and re-validated
-$("outcomeCard").addEventListener("input", () => {
-  readOutcomeForm(); showOutcomeHint(); autosave();
-  const probs = validate(), ul = $("problems");
-  ul.replaceChildren();
-  ul.className = "problems" + (probs.length ? "" : " none");
-  if (!probs.length) ul.append(el("li", { textContent: "✓ consistent with the codebook" }));
-  probs.forEach(p => ul.append(el("li", { textContent: p })));
+$("outcomeCard").addEventListener("input", onOutcomeEdit);
+$("addTest").onclick = addTest;
+$("addTech").onclick = addTechFailure;
+// giving a test a result stamps the time it was checked, unless one was already entered
+$("oTests").addEventListener("change", ev => {
+  if (ev.target.dataset.f !== "result" || ev.target.value === "not run") return;
+  const when = ev.target.closest(".rowitem").querySelector('[data-f="checked_at"]');
+  if (!when.value) { when.value = toLocalInput(new Date().toISOString()); onOutcomeEdit(); }
 });
 
 // drag-and-drop anywhere on the page
