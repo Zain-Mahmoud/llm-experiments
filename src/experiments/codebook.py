@@ -1,13 +1,13 @@
-"""Changes to the codebook files: merge new codes made in the annotation page,
-and approve pending ones.
+"""Changes to the codebook: merge new codes made in the annotation page, and
+approve pending ones.
 
-The annotation page is a single file with no server, so it cannot write to
-``codebook/``. A researcher adds an issue type in the page; it travels in that
-run's ``annotations.json`` as ``codebook_additions`` with status
-``pending_review``. ``merge_additions`` appends those entries to the codebook
-files; ``approve`` marks one approved. Every change raises ``revision`` in
-``core.json``, and each export records the revision it was coded with, so coders
-can see when they are working from different versions.
+There is one codebook for every scenario, ``codebook/core.json``. The annotation
+page cannot write to it, so a researcher adds an issue type in the page and it
+travels in that run's ``annotations.json`` as ``codebook_additions`` with status
+``pending_review``. ``merge_additions`` appends those entries to ``core.json``;
+``approve`` marks one approved. Every change raises ``revision``, and each export
+records the revision it was coded with, so coders can see when they are working
+from different versions.
 """
 
 from __future__ import annotations
@@ -28,18 +28,9 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def _files(root: Path) -> dict[str, Path]:
-    """Every codebook file by name: 'core', then each scenario by its file name."""
-    files = {"core": root / "core.json"}
-    scenarios = root / "scenarios"
-    if scenarios.is_dir():
-        files.update({p.stem: p for p in sorted(scenarios.glob("*.json"))})
-    return files
-
-
-def _entries(data: dict[str, Any]):
+def _entries(core: dict[str, Any]):
     for section in CODE_SECTIONS:
-        yield from data.get(section, {}).items()
+        yield from core.get(section, {}).items()
 
 
 def merge_additions(annotation_files: list[Path], root: Path = CODEBOOK_ROOT) -> list[str]:
@@ -49,42 +40,33 @@ def merge_additions(annotation_files: list[Path], root: Path = CODEBOOK_ROOT) ->
     command can be repeated. An entry whose id or label clashes with a different
     existing code is an error, and then nothing is written. Returns the ids added.
     """
-    root = Path(root)
-    files = {name: read_json(path) for name, path in _files(root).items()}
-    taken_ids = {e.get("id"): label for data in files.values() for label, e in _entries(data)}
-    taken_labels = {label for data in files.values() for label, _ in _entries(data)}
+    path = Path(root) / "core.json"
+    core = read_json(path)
+    taken_ids = {entry.get("id"): label for label, entry in _entries(core)}
+    taken_labels = {label for label, _ in _entries(core)}
 
     added: list[str] = []
-    changed: set[str] = set()
-    for path in annotation_files:
-        for entry in read_json(path).get("codebook_additions") or []:
+    for annotation_file in annotation_files:
+        for entry in read_json(annotation_file).get("codebook_additions") or []:
             missing = [k for k in REQUIRED if not str(entry.get(k) or "").strip()]
             if missing:
-                raise ValueError(f"{path}: code {entry.get('label')!r} is missing {', '.join(missing)}")
+                raise ValueError(f"{annotation_file}: code {entry.get('label')!r} is missing {', '.join(missing)}")
             label, code_id = entry["label"], entry["id"]
             if taken_ids.get(code_id) == label:
                 continue  # merged already
             if code_id in taken_ids or label in taken_labels:
-                raise ValueError(f"{path}: {label!r} (id {code_id!r}) clashes with an existing code")
-
-            target = "core" if entry.get("scope") == "core" or not entry.get("scenario") else entry["scenario"]
-            if target not in files:
-                if target == "core":
-                    raise ValueError("codebook/core.json is missing")
-                files[target] = {"scenario": target, "issue_types": {}}
+                raise ValueError(f"{annotation_file}: {label!r} (id {code_id!r}) clashes with an existing code")
+            # files from earlier versions of the page carried scope/scenario; there is one codebook now
             stored = {k: v for k, v in entry.items() if k not in {"scope", "scenario"}}
             stored["status"] = "pending_review"
-            files[target].setdefault("issue_types", {})[label] = stored
+            core["issue_types"][label] = stored
             taken_ids[code_id] = label
             taken_labels.add(label)
             added.append(code_id)
-            changed.add(target)
 
     if added:
-        files["core"]["revision"] = int(files["core"].get("revision", 0)) + 1
-        for name in changed | {"core"}:
-            path = _files(root).get(name) or root / "scenarios" / f"{name}.json"
-            write_json(path, files[name])
+        core["revision"] = int(core.get("revision", 0)) + 1
+        write_json(path, core)
     return added
 
 
@@ -92,18 +74,15 @@ def approve(code_id: str, by: str, root: Path = CODEBOOK_ROOT) -> str:
     """Mark a pending code approved. Returns its label."""
     if not by.strip():
         raise ValueError("say who is approving it (--by NAME)")
-    root = Path(root)
-    all_files = _files(root)
-    files = {name: read_json(path) for name, path in all_files.items()}
-    for name, data in files.items():
-        for label, entry in _entries(data):
-            if entry.get("id") != code_id:
-                continue
-            if entry.get("status") == "approved":
-                raise ValueError(f"{label!r} is already approved")
-            entry.update(status="approved", approved_by=by.strip(), approved_on=date.today().isoformat())
-            files["core"]["revision"] = int(files["core"].get("revision", 0)) + 1
-            for changed in {name, "core"}:
-                write_json(all_files[changed], files[changed])
-            return label
+    path = Path(root) / "core.json"
+    core = read_json(path)
+    for label, entry in _entries(core):
+        if entry.get("id") != code_id:
+            continue
+        if entry.get("status") == "approved":
+            raise ValueError(f"{label!r} is already approved")
+        entry.update(status="approved", approved_by=by.strip(), approved_on=date.today().isoformat())
+        core["revision"] = int(core.get("revision", 0)) + 1
+        write_json(path, core)
+        return label
     raise ValueError(f"no code with id {code_id!r}")

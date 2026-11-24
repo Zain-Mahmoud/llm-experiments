@@ -1,7 +1,7 @@
 """Launcher for the annotation page: nothing here knows what an annotation is.
 
 It writes a copy of ``tools/annotator.html`` with a run's ``record.json``, the
-codebook files and any saved ``annotations.json`` already loaded, so the page
+codebook and any saved ``annotations.json`` already loaded, so the page
 opens ready to use. The page itself stays a single file with no server.
 """
 
@@ -23,12 +23,10 @@ def _read(path: Path) -> dict:
 
 def preload_files(run_dir: Path) -> list[dict]:
     """The files the page should start with, as {name, data}."""
-    files = [{"name": "record.json", "data": _read(run_dir / "record.json")}]
-    files.append({"name": "core.json", "data": _read(CODEBOOK_ROOT / "core.json")})
-    scenario = (files[0]["data"].get("experiment") or {}).get("scenario")
-    scenario_file = CODEBOOK_ROOT / "scenarios" / f"{scenario}.json" if scenario else None
-    if scenario_file and scenario_file.is_file():
-        files.append({"name": scenario_file.name, "data": _read(scenario_file)})
+    files = [
+        {"name": "record.json", "data": _read(run_dir / "record.json")},
+        {"name": "core.json", "data": _read(CODEBOOK_ROOT / "core.json")},  # one codebook for every scenario
+    ]
     if (run_dir / "annotations.json").is_file():
         files.append({"name": "annotations.json", "data": _read(run_dir / "annotations.json")})
     return files

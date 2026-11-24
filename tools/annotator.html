@@ -100,7 +100,7 @@
   <section>
     <div id="drop">
       Drop files here (or click “Load files”):<br>
-      <b>record.json</b> (from the harness) + <b>core.json</b> and the scenario file (from <code>codebook/</code>),
+      <b>record.json</b> (from the harness) + <b>core.json</b> (from <code>codebook/</code>),
       plus <b>annotations.json</b> if you are resuming.
     </div>
     <div id="transcript"></div>
@@ -111,12 +111,11 @@
     <div class="card" id="codeForm" hidden>
       <h2>New issue type</h2>
       <div class="hint">Pending review until the team approves it. It is saved in annotations.json; run
-        <code>harness codebook merge</code> on that file to add it to the codebook files.</div>
+        <code>harness codebook merge</code> on that file to add it to the codebook for every scenario.</div>
       <label>Label <input type="text" id="cLabel"></label>
       <label>Description <textarea id="cDesc"></textarea></label>
       <label>Rationale (why no existing code fits) <textarea id="cWhy"></textarea></label>
       <label>Your name <input type="text" id="cName"></label>
-      <label>Add to <select id="cScope"></select></label>
       <ul class="problems" id="cProblems"></ul>
       <div class="row">
         <button class="primary" id="cSave">Add issue type</button>
@@ -216,12 +215,11 @@
 
 // ---------- state ----------
 // record: the harness's record.json (read-only here).
-// codebook: core.json merged with an optional scenario file.
+// codebook: core.json, the one codebook for every scenario.
 // ann: everything the researcher produces; this is what gets saved/exported.
 const state = {
   record: null,
   core: null,
-  scenarioBook: null,
   ann: blankAnn(null)
 };
 let draft = null;   // comment being written/edited: {id?, turn, selectedText}
@@ -266,20 +264,18 @@ function normalizeAnn(data, runId) {
   return a;
 }
 
-// Merge core + scenario issue types (a scenario may add but not redefine), then the
-// codes added in this page that are not in the codebook files yet.
+// The codebook's issue types, then the codes added in this page that are not in
+// core.json yet (they get there with `harness codebook merge`).
 function codebook() {
   if (!state.core) return null;
-  const base = Object.assign({}, state.core.issue_types, state.scenarioBook ? state.scenarioBook.issue_types || {} : {});
+  const base = Object.assign({}, state.core.issue_types);
   const local = {};
   state.ann.codebook_additions.forEach(c => { if (!(c.label in base)) local[c.label] = c; });
   return {
     version: state.core.version,
     revision: state.core.revision || 0,
     outcome_codes: state.core.outcome_codes,
-    issue_types: Object.assign(base, local),
-    issue_examples: state.scenarioBook ? state.scenarioBook.issue_examples || {} : {},
-    outcome_examples: state.scenarioBook ? state.scenarioBook.outcome_examples || {} : {}
+    issue_types: Object.assign(base, local)
   };
 }
 
@@ -295,7 +291,6 @@ function codebookBlock() {
   return {
     version: cb.version,
     revision: cb.revision,
-    scenario: state.scenarioBook ? state.scenarioBook.scenario : null,
     pending: [...issues, ...Object.values(cb.outcome_codes)].filter(isPending).map(e => e.id),
     pending_used: issues.filter(e => isPending(e) && used.has(e.label)).map(e => e.id),
     additions: state.ann.codebook_additions.map(c => c.id)
@@ -309,7 +304,6 @@ function kindOf(d) {
   if (Array.isArray(d.turns)) return "record";
   if (d.outcome_codes) return "core";
   if (d.annotations && "run_id" in d) return "annotations";
-  if (d.issue_types || d.outcome_examples || d.issue_examples) return "scenario";
   return "unknown";
 }
 
@@ -325,7 +319,7 @@ async function loadFiles(files) {
 // parsed: [{name, data}]. Also used by a launcher that pre-fills window.PRELOAD.
 function loadParsed(parsed) {
   // order matters: record and codebook first, annotations last
-  const order = { record: 0, core: 1, scenario: 2, annotations: 3, unknown: 4 };
+  const order = { record: 0, core: 1, annotations: 2, unknown: 3 };
   parsed.sort((a, b) => order[kindOf(a.data)] - order[kindOf(b.data)]);
 
   for (const { name, data } of parsed) {
@@ -337,10 +331,6 @@ function loadParsed(parsed) {
       draft = null;
     } else if (kind === "core") {
       state.core = data;
-    } else if (kind === "scenario") {
-      const clash = Object.keys(data.issue_types || {}).filter(k => state.core && k in state.core.issue_types);
-      if (clash.length) { alert(`Scenario file redefines core issue types: ${clash.join(", ")}`); continue; }
-      state.scenarioBook = data;
     } else if (kind === "annotations") {
       if (!state.record) { alert("Load record.json before annotations.json."); continue; }
       if (data.run_id !== state.record.run_id &&
@@ -534,9 +524,6 @@ function openCodeForm() {
   if (!codebook()) return alert("Load the codebook (core.json) first.");
   codeFormOpen = true;
   $("cName").value = $("cName").value || savedName();
-  $("cScope").replaceChildren(
-    ...(state.scenarioBook ? [el("option", { value: "scenario", textContent: "This scenario only (" + state.scenarioBook.scenario + ")" })] : []),
-    el("option", { value: "core", textContent: "All scenarios (core)" }));
   render();
   $("cLabel").focus();
 }
@@ -562,11 +549,9 @@ function saveCode() {
   const base = slug(label) || "code";
   let id = base;
   for (let n = 2; ids.has(id); n++) id = base + "-" + n;
-  const scope = $("cScope").value;
   state.ann.codebook_additions.push({
     id, label, description: $("cDesc").value.trim(), added_by: name, added_on: new Date().toISOString(),
-    rationale: $("cWhy").value.trim(), status: "pending_review", scope,
-    scenario: scope === "scenario" && state.scenarioBook ? state.scenarioBook.scenario : null
+    rationale: $("cWhy").value.trim(), status: "pending_review"
   });
   rememberName(name);
   ["cLabel", "cDesc", "cWhy"].forEach(f => { $(f).value = ""; });
@@ -786,8 +771,7 @@ function render() {
   status.replaceChildren(
     chip(rec ? "record: " + rec.run_id : "record.json needed", !!rec),
     chip(cb ? `codebook v${cb.version} r${cb.revision}` + (codebookBlock().pending.length ? ` · ${codebookBlock().pending.length} pending review` : "")
-            : "core.json needed", !!cb),
-    chip(state.scenarioBook ? "scenario " + state.scenarioBook.scenario : "no scenario file", !!state.scenarioBook)
+            : "core.json needed", !!cb)
   );
   if (rec) {
     const e = rec.experiment || {}, s = rec.source || {};

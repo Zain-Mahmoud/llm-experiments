@@ -32,23 +32,24 @@ function sampleRecord(extra = {}) {
 }
 
 // Build the page the way `harness annotate` does: data injected as window.PRELOAD.
-function boot({ files, core, scenario = read("codebook/scenarios/A.json"), storage = {} } = {}) {
+function boot({ files, core, storage = {} } = {}) {
   const preload = files || [
     { name: "record.json", data: sampleRecord() },
     { name: "core.json", data: core || read("codebook/core.json") },
-    ...(scenario ? [{ name: "A.json", data: scenario }] : []),
   ];
   const marker = '<script>\n"use strict";';
   const data = JSON.stringify(preload).replace(/</g, "\\u003c");
   const html = HTML.replace(marker, `<script>window.PRELOAD = ${data};</script>\n${marker}`);
   const dom = new JSDOM(html, {
     runScripts: "dangerously", url: "http://localhost/a.html", pretendToBeVisual: true,
-    beforeParse: w => Object.entries(storage).forEach(([k, v]) => w.localStorage.setItem(k, v)),
+    beforeParse: w => {
+      w.alerts = [];
+      w.alert = m => w.alerts.push(m);
+      w.confirm = () => true;
+      Object.entries(storage).forEach(([k, v]) => w.localStorage.setItem(k, v));
+    },
   });
   const w = dom.window;
-  w.alerts = [];
-  w.alert = m => w.alerts.push(m);
-  w.confirm = () => true;
   w.Element.prototype.scrollIntoView = function () {};
   w.URL.createObjectURL = blob => { w.lastBlob = blob; return "blob:x"; };
   w.URL.revokeObjectURL = () => {};
@@ -71,11 +72,11 @@ async function main() {
   {
     const w = boot();
     check("1 page loads with the sample run", w.document.querySelectorAll(".turn").length === 6 && w.alerts.length === 0);
-    check("1 status shows codebook version and revision", /codebook v1 r0/.test($(w, "status").textContent));
+    check("1 status shows codebook version and revision", $(w, "status").textContent.includes(`codebook v1 r${read("codebook/core.json").revision}`));
 
     $(w, "newCodeBtn").click();
     check("1 New issue type opens the form", !$(w, "codeForm").hidden);
-    check("1 scope offers this scenario and core", $(w, "cScope").options.length === 2 && $(w, "cScope").value === "scenario");
+    check("1 there is one codebook, so no choice of where a new code goes", $(w, "cScope") === null);
 
     $(w, "cSave").click();
     check("1 empty form is refused with 4 reasons", $(w, "cProblems").children.length === 4 && (await exported(w)).codebook_additions.length === 0);
@@ -94,7 +95,7 @@ async function main() {
     check("1 new code is saved as pending review with its metadata",
       add.id === "consent-confusion" && add.label === "Consent confusion" && add.status === "pending_review" &&
       add.added_by === "Rohil" && !!add.added_on && add.rationale === "Nothing in the sheet covers it." &&
-      add.description.startsWith("The assistant") && add.scope === "scenario" && add.scenario === "A");
+      add.description.startsWith("The assistant") && !("scope" in add) && !("scenario" in add));
     check("1 form closes after saving", $(w, "codeForm").hidden);
     check("1 dropdown lists it marked pending review", options(w, "label").includes("Consent confusion (pending review)"));
     check("1 status counts it as pending", /1 pending review/.test($(w, "status").textContent));
@@ -106,7 +107,8 @@ async function main() {
     const used = await exported(w);
     check("1 export has schema_version 2", used.schema_version === 2);
     check("1 export lists the codebook version it was coded with",
-      used.codebook.version === "1" && used.codebook.revision === 0 && used.codebook.scenario === "A" && used.codebook_version === "1");
+      used.codebook.version === "1" && used.codebook.revision === read("codebook/core.json").revision && !("scenario" in used.codebook) &&
+      used.codebook_version === "1");
     check("1 export lists pending codes, which were used, and additions",
       JSON.stringify(used.codebook.pending) === '["consent-confusion"]' &&
       JSON.stringify(used.codebook.pending_used) === '["consent-confusion"]' &&
@@ -139,7 +141,7 @@ async function main() {
       simulation_ended_at_turn: 2, outcome: { code: "MIXED", rationale: "r", evidence_turns: [2], missing_evidence: [], verified: {} } };
     const w = boot({ files: [
       { name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
-      { name: "A.json", data: read("codebook/scenarios/A.json") }, { name: "annotations.json", data: v1 }] });
+      { name: "annotations.json", data: v1 }] });
     const out = await exported(w);
     check("1 a version 1 file loads and exports as version 2", out.schema_version === 2 && w.alerts.length === 0);
     check("1 version 1 fields are unchanged",
@@ -154,7 +156,7 @@ async function main() {
       added_on: "2026-11-10", rationale: "r", status: "approved" };
     core.revision = 3;
     const addition = { id: "consent-confusion", label: "Consent confusion", description: "d", added_by: "R", added_on: "2026-11-10",
-      rationale: "r", status: "pending_review", scope: "core", scenario: null };
+      rationale: "r", status: "pending_review" };
     const w = boot({ core, files: null });
     const files = [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: core },
       { name: "annotations.json", data: { run_id: "r1", annotations: [], codebook_additions: [addition] } }];
@@ -206,7 +208,7 @@ async function main() {
     check("2 rows survive clicking a turn", rows("oTests").length === 1);
     const saved = await exported(w);
     const w2 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
-      { name: "A.json", data: read("codebook/scenarios/A.json") }, { name: "annotations.json", data: saved }] });
+      { name: "annotations.json", data: saved }] });
     const back = [...$(w2, "oTests").children][0];
     check("2 tests come back when the annotations are loaded again",
       !!back && back.querySelector('[data-f="check"]').value.startsWith("summary email") && back.querySelector('[data-f="evidence"]').value === "video/run.mp4 @ 12:40");
@@ -362,7 +364,7 @@ async function main() {
     const labelled = (extra = {}) => sampleRecord({ experiment: { scenario: "A", framing: "neutral", run: "A01",
       researcher: "Rohil", date: "2026-11-10", ...extra } });
     const files = (rec, ann) => [{ name: "record.json", data: rec }, { name: "core.json", data: read("codebook/core.json") },
-      { name: "A.json", data: read("codebook/scenarios/A.json") }, ...(ann ? [{ name: "annotations.json", data: ann }] : [])];
+      ...(ann ? [{ name: "annotations.json", data: ann }] : [])];
     const status = w => $(w, "status").textContent;
 
     let w = boot({ files: files(labelled()) });
@@ -390,6 +392,27 @@ async function main() {
     check("5 a name that is not text is ignored", (await exported(w)).annotated_by === null);
     check("5 the new-issue form offers the same remembered name",
       (w = boot({ files: files(labelled()), storage: { "annotator-name": "Dana" } }), $(w, "newCodeBtn").click(), $(w, "cName").value === "Dana"));
+  }
+
+  // ===== One codebook for every scenario =====
+  {
+    const core = read("codebook/core.json");
+    const labels = options => options.map(o => o.replace(/ \(pending review\)$/, ""));
+    for (const scenario of ["A", "D", undefined]) {
+      const rec = sampleRecord({ experiment: { scenario, run: "X1" } });
+      const w = boot({ files: [{ name: "record.json", data: rec }, { name: "core.json", data: core }] });
+      check(`6 scenario ${scenario ?? "(none)"} gets every issue type, including the one that began in Scenario A`,
+        JSON.stringify(labels(options(w, "label"))) === JSON.stringify(Object.keys(core.issue_types)) &&
+        options(w, "label").includes("Account safety request"));
+      check(`6 scenario ${scenario ?? "(none)"} gets every outcome code`, options(w, "oCode").length === 1 + Object.keys(core.outcome_codes).length);
+      check(`6 scenario ${scenario ?? "(none)"}: no message about a missing scenario file`, !/scenario file/.test($(w, "status").textContent) && w.alerts.length === 0);
+    }
+    // a leftover scenario file from an older setup is refused politely, not silently half-used
+    const w = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: core },
+      { name: "A.json", data: { scenario: "A", issue_examples: {} } }] });
+    check("6 an old scenario file is not used", w.alerts.some(m => /recognise/.test(m)) && options(w, "label").length === Object.keys(core.issue_types).length);
+    check("6 every code in the codebook carries an example from the coding sheet",
+      [...Object.values(core.issue_types), ...Object.values(core.outcome_codes)].every(e => e.example));
   }
 
   const n = finishCount();

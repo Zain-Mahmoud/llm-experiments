@@ -194,14 +194,11 @@ class AnnotatePageTests(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, self._old)
 
-    def test_preload_includes_record_core_and_the_scenario_file(self):
-        run_dir, _ = create_imported_run(MARKDOWN, experiment={"scenario": "A"})
-        names = [f["name"] for f in preload_files(run_dir)]
-        self.assertEqual(names, ["record.json", "core.json", "A.json"])
-
-    def test_unknown_scenario_gets_core_only(self):
-        run_dir, _ = create_imported_run(MARKDOWN, experiment={"scenario": "Z"})
-        self.assertEqual([f["name"] for f in preload_files(run_dir)], ["record.json", "core.json"])
+    def test_every_scenario_gets_the_record_and_the_one_codebook(self):
+        for scenario in ("A", "D", "Z", None):
+            experiment = {"scenario": scenario} if scenario else {}
+            run_dir, _ = create_imported_run(MARKDOWN, experiment=experiment)
+            self.assertEqual([f["name"] for f in preload_files(run_dir)], ["record.json", "core.json"], scenario)
 
     def test_saved_annotations_are_preloaded(self):
         run_dir, rec = create_imported_run(MARKDOWN)
