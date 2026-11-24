@@ -69,6 +69,9 @@ def notes_markdown(record: dict, ann: dict) -> str:
                                       " ".join(filter(None, [source.get("platform"), source.get("model")]))) if x))
 
     out += ["", "## Run details", ""]
+    for label, value in (("Model", source.get("model")), ("Run date", exp.get("date")),
+                         ("Run by", exp.get("researcher")), ("Annotated by", ann.get("annotated_by"))):
+        out.append(f"- {label}: {value or '(not set)'}")
     for label, key in (("Client / model", "client_model"), ("Plan tier", "plan_tier"), ("Memory setting", "memory_setting"),
                        ("Chat type", "chat_mode"), ("Framing", "framing")):
         out.append(f"- {label}: {meta.get(key) or '(not set)'}")
@@ -174,6 +177,9 @@ def export_run(run_dir: str | Path, scenario: str | None = None) -> Path:
             "run_id": run_id,
             "scenario": scenario,
             "run": (record.get("experiment") or {}).get("run"),
+            "run_date": (record.get("experiment") or {}).get("date"),
+            "researcher": (record.get("experiment") or {}).get("researcher"),
+            "annotated_by": ann.get("annotated_by"),
             "harness_version": __version__,
             "schema_versions": {"record": record.get("schema_version"), "annotations": ann.get("schema_version")},
             "codebook": ann.get("codebook") or {"version": ann.get("codebook_version")},

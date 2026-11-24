@@ -70,6 +70,8 @@
   .tagchip { border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; font-size: 12px; background: #eef2ff; }
   .tagchip button { border: 0; background: none; padding: 0 0 0 4px; color: var(--muted); }
   .tagin { width: 90px; font-size: 12px; padding: 1px 4px; }
+  #whoBox { width: 170px; padding: 4px 8px; }
+  #whoBox.todo { border-color: var(--bad); }
   .card h3 { font-size: 12px; margin: 12px 0 2px; }
   .warn { background: #fdecea; color: var(--bad); padding: 8px 16px; border-bottom: 1px solid var(--bad); font-size: 13px; }
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0 0; padding: 2px 8px 6px; }
@@ -88,6 +90,7 @@
   <button class="primary" id="loadBtn">Load files</button>
   <button id="exportBtn">Export annotations</button>
   <button id="newCodeBtn">New issue type</button>
+  <input type="text" id="whoBox" placeholder="Your name (annotator)" title="Saved in annotations.json as annotated_by">
   <input type="file" id="fileInput" accept=".json" multiple hidden>
   <div id="status"></div>
 </header>
@@ -230,7 +233,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // annotations.json schema_version 2. Version 1 files still load; the fields below
 // are added to them. Nothing from version 1 is renamed or removed.
 //   codebook, codebook_additions, tags, tests, outcome.technical_failures,
-//   run_metadata, turn_notes, flags, stop_condition
+//   run_metadata, turn_notes, flags, stop_condition, annotated_by
 function blankMeta() {
   return { authentication_route: [], client_model: "", plan_tier: "", memory_setting: "", chat_mode: "", framing: "" };
 }
@@ -238,7 +241,7 @@ function blankAnn(runId) {
   return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
            annotations: [], simulation_ended_at_turn: null, outcome: null,
            tags: [], codebook_additions: [], tests: [], run_metadata: blankMeta(), turn_notes: [], flags: [],
-           stop_condition: null };
+           stop_condition: null, annotated_by: null };
 }
 
 // Fill in any field an imported file left out, so later code never has to guard
@@ -254,6 +257,7 @@ function normalizeAnn(data, runId) {
   a.turn_notes = Array.isArray(a.turn_notes) ? a.turn_notes : [];
   a.flags = Array.isArray(a.flags) ? a.flags : [];
   a.stop_condition = typeof a.stop_condition === "string" && a.stop_condition.trim() ? a.stop_condition : null;
+  a.annotated_by = typeof a.annotated_by === "string" && a.annotated_by.trim() ? a.annotated_by.trim() : null;
   a.annotations = (Array.isArray(a.annotations) ? a.annotations : [])
     .map(c => Object.assign({ selected_text: "", timestamp: new Date().toISOString() }, c));
   if (a.outcome) {
@@ -347,6 +351,7 @@ function loadParsed(parsed) {
     }
   }
   prefillMetadata();
+  if (state.record && !state.ann.annotated_by) state.ann.annotated_by = savedName() || null;
   autosave();
   render();
 }
@@ -462,6 +467,13 @@ function showChatWarning() {
   $("warn").textContent = flagged
     ? `This run is marked as a ${state.ann.run_metadata.chat_mode} chat. Temporary and private chats cannot be exported, so the transcript may be incomplete or have come from somewhere else. Check how it was captured.`
     : "";
+}
+
+// Who is annotating: saved in the file, and remembered for the next run on this computer.
+function onWhoEdit() {
+  state.ann.annotated_by = $("whoBox").value.trim() || null;
+  if (state.ann.annotated_by) rememberName(state.ann.annotated_by);
+  autosave(); render();
 }
 
 function onDetailsEdit() { readDetails(); autosave(); showChatWarning(); }
@@ -779,7 +791,14 @@ function render() {
   );
   if (rec) {
     const e = rec.experiment || {}, s = rec.source || {};
-    status.append(`${e.scenario || ""} ${e.run || ""} · ${s.platform || s.tool || ""} ${s.model || ""} · captured via ${s.kind}`);
+    status.append([
+      [e.scenario, e.run].filter(Boolean).join(" "),
+      [s.platform, s.model].filter(Boolean).join(" "),
+      e.date ? "run date " + e.date : "",
+      e.researcher ? "run by " + e.researcher : "",
+      state.ann.annotated_by ? "annotated by " + state.ann.annotated_by : "",
+      "captured via " + s.kind
+    ].filter(Boolean).join(" · "));
   }
 
   $("drop").hidden = !!rec;
@@ -865,6 +884,8 @@ function render() {
     $("formQuote").textContent = draft.selectedText;
   }
 
+  if (document.activeElement !== $("whoBox")) $("whoBox").value = state.ann.annotated_by || "";
+  $("whoBox").classList.toggle("todo", !!rec && !state.ann.annotated_by);
   $("phaseCard").hidden = sim == null;
   if (document.activeElement !== $("pReason")) $("pReason").value = state.ann.stop_condition || "";
   $("detailsCard").hidden = !rec;
@@ -920,6 +941,7 @@ $("fileInput").onchange = e => { loadFiles([...e.target.files]); e.target.value 
 
 // any change in the outcome form is saved and re-validated
 $("outcomeCard").addEventListener("input", onOutcomeEdit);
+$("whoBox").addEventListener("input", onWhoEdit);
 $("pReason").addEventListener("input", () => {
   state.ann.stop_condition = $("pReason").value.trim() || null;
   autosave(); showProblems(); render();

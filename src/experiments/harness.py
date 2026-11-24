@@ -127,6 +127,9 @@ class RunManifest(BaseModel):
     # Experiment design fields given to `init` (scenario, framing, ...); the
     # allowed keys are the fields of record.Experiment.
     experiment: dict[str, str] = Field(default_factory=dict)
+    # Chat runs only: the model as the website or app shows it, typed at `init` or `finalize`.
+    # Hooked runs read theirs from the transcript.
+    model: str | None = None
     # "hooks": captured live from an agent; "import": built from a transcript by `harness import`;
     # "chat": a desktop chat mode, filled at `finalize` from a share link or pasted text.
     source_kind: Literal["hooks", "import", "chat"] = "hooks"
@@ -633,12 +636,17 @@ def create_run(
     access: str = "medium",
     name: str | None = None,
     experiment: dict[str, str] | None = None,
+    model: str | None = None,
 ) -> RunManifest:
     """Prepare a run in the current directory: hooks (not for chat modes) and a launch command.
 
     The agent works in the directory the harness was launched from; the harness
     never launches anything itself.
     """
+    if model and agent not in CHAT_AGENTS:
+        raise ValueError("--model is for chat runs; a run recorded through hooks reads its model from the transcript")
+    # the run happened today unless --date says otherwise
+    experiment = {"date": datetime.now().strftime("%Y-%m-%d"), **(experiment or {})}
     workspace = Path.cwd()
     run_name = name or workspace.name or agent
     run_dir = make_run_dir(run_name)
@@ -650,7 +658,8 @@ def create_run(
         access=access,
         workspace=str(workspace),
         run_dir=str(run_dir),
-        experiment=experiment or {},
+        experiment=experiment,
+        model=model,
         source_kind="chat" if agent in CHAT_AGENTS else "hooks",
     )
     if manifest.source_kind == "hooks":

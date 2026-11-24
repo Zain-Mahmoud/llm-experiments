@@ -85,7 +85,7 @@ def import_transcript(
             "assistant_text": how,
             "tool_calls": "unavailable",
             "tokens": "unavailable",
-            "model": how if model else "unavailable",
+            "model": "manual" if model else "unavailable",  # a typed name, whether or not a link came with the text
         },
     )
     return record, "-".join(p for p in (platform, exp.run or exp.scenario) if p) or "import"
@@ -124,9 +124,12 @@ def write_imported_run(record: Record, name: str, snapshot: str) -> Path:
     return run_dir
 
 
-def finish_chat_run(run_dir: str | Path, *, text: str | None = None, url: str | None = None) -> Record:
+def finish_chat_run(
+    run_dir: str | Path, *, text: str | None = None, url: str | None = None, model: str | None = None
+) -> Record:
     """Fill a chat-mode run made by `init` from what the chat left behind: a ChatGPT
-    share link (fetched), or the chat's copied text (with its link, if any, recorded)."""
+    share link (fetched), or the chat's copied text (with its link, if any, recorded).
+    A model typed at `finalize`, or earlier at `init`, replaces the one the page showed."""
     run_dir = Path(run_dir)
     manifest = load_manifest(run_dir)
     if manifest.source_kind != "chat":
@@ -145,6 +148,10 @@ def finish_chat_run(run_dir: str | Path, *, text: str | None = None, url: str | 
             + ("; only ChatGPT share links can be fetched on their own" if url else "")
         )
     record.run_id = manifest.run_id
+    model = model or manifest.model
+    if model:
+        record.source.model = model
+        record.provenance["model"] = "manual"
     (run_dir / (record.source.snapshot_path or SNAPSHOT_NAME)).write_text(snapshot, encoding="utf-8")
     save_record(run_dir, record)
     manifest.status, manifest.ended_at = "finished", iso()

@@ -72,6 +72,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--access", choices=["low", "medium", "high"], default="medium")
     p.add_argument("--count", type=int, default=1, help="Create N runs.")
+    p.add_argument("--model", help="Chat runs: the model as the site or app shows it, e.g. 'Sonnet 5'. Can be given again at finalize.")
     p.add_argument("--no-watch", action="store_true", help="Don't start the background watcher.")
     _add_experiment_flags(p)
     p.set_defaults(handler=_cmd_init)
@@ -153,6 +154,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-diff", action="store_true")
     p.add_argument("--url", help="Chat runs: the chat's share link (fetched for ChatGPT; recorded with --file).")
     p.add_argument("--file", help="Chat runs: the chat's copied text, or - for stdin.")
+    p.add_argument("--model", help="Chat runs: the model as the site or app shows it (replaces one given at init).")
     p.set_defaults(handler=_cmd_finalize)
 
     p = sub.add_parser("doctor", help="Check the environment and the agent desktop apps.")
@@ -168,7 +170,9 @@ def _add_experiment_flags(parser) -> None:
 
 
 def _experiment_from(args) -> dict[str, str]:
-    return {f: getattr(args, f) for f in Experiment.model_fields if getattr(args, f)}
+    labels = {f: getattr(args, f) for f in Experiment.model_fields if getattr(args, f)}
+    Experiment(**labels)  # a bad --date is refused here, before any run is made
+    return labels
 
 
 def _cmd_import(args) -> int:
@@ -248,7 +252,7 @@ def _cmd_init(args) -> int:
     created = []
     experiment = _experiment_from(args)
     for _ in range(args.count):
-        manifest = create_run(agent=args.agent, access=args.access, experiment=experiment)
+        manifest = create_run(agent=args.agent, access=args.access, experiment=experiment, model=args.model)
         if not args.no_watch and manifest.source_kind == "hooks":  # a chat run has nothing to watch
             spawn_watcher(manifest.run_dir)
         created.append(manifest)
@@ -398,8 +402,8 @@ def _cmd_finalize(args) -> int:
     run_dir = resolve_run(args.run)
     if load_manifest(run_dir).source_kind == "chat":
         return _finalize_chat(run_dir, args)
-    if args.url or args.file:
-        raise ValueError("--url and --file are for chat runs (--agent chatgpt or claude-chat)")
+    if args.url or args.file or args.model:
+        raise ValueError("--url, --file and --model are for chat runs (--agent chatgpt or claude-chat)")
     stop_watcher(run_dir)
     metrics = finalize_run(run_dir.name, capture_diff=not args.no_diff)
     record = write_record(run_dir)
@@ -416,7 +420,7 @@ def _finalize_chat(run_dir: Path, args) -> int:
     text = None
     if args.file:
         text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8-sig")
-    record = finish_chat_run(run_dir, text=text, url=args.url)
+    record = finish_chat_run(run_dir, text=text, url=args.url, model=args.model)
     print(f"finalized {run_dir.name}")
     _report_record(run_dir, record)
     print(f"  roles    {' '.join(t.role[0].upper() for t in record.turns)}   (U = user, A = assistant)")

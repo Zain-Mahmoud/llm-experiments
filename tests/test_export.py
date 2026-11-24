@@ -141,6 +141,16 @@ class ManifestTests(ExportTestCase):
         self.assertEqual(m["timestamps"]["record_captured_at"], "2026-11-10T09:00:00+00:00")
         self.assertTrue(m["timestamps"]["annotations_saved_at"] and m["timestamps"]["exported_at"])
 
+    def test_who_and_when_are_in_the_manifest(self):
+        self.write_run(rec=record(date="2026-11-09", researcher="Rohil"), ann=annotations(annotated_by="Dana"))
+        m = self.manifest(export_run(self.run_dir))
+        self.assertEqual((m["run_date"], m["researcher"], m["annotated_by"], m["source"]["model"]),
+                         ("2026-11-09", "Rohil", "Dana", "gpt-x"))
+
+    def test_older_runs_without_them_export_as_null(self):
+        m = self.manifest(export_run(self.run_dir))
+        self.assertEqual((m["run_date"], m["researcher"], m["annotated_by"]), (None, None, None))
+
     def test_the_manifest_names_no_absolute_paths(self):
         text = (export_run(self.run_dir) / "manifest.json").read_text()
         self.assertNotIn(str(self.runs), text)
@@ -244,6 +254,14 @@ class NotesTests(ExportTestCase):
         self.assertIn("> (no visible text; 1 tool call)", self.notes(rec=rec))
         rec["turns"][3] = {"n": 4, "role": "assistant", "text": "", "tool_calls": None}
         self.assertIn("> (no visible text)", self.notes(rec=rec))
+
+    def test_notes_name_the_model_date_researcher_and_annotator(self):
+        text = self.notes(rec=record(date="2026-11-09", researcher="Rohil"), ann=annotations(annotated_by="Dana"))
+        for expected in ("- Model: gpt-x", "- Run date: 2026-11-09", "- Run by: Rohil", "- Annotated by: Dana"):
+            self.assertIn(expected, text)
+        bare = self.notes()
+        for expected in ("- Run date: (not set)", "- Run by: (not set)", "- Annotated by: (not set)"):
+            self.assertIn(expected, bare)
 
     def test_a_sparse_version_1_file_does_not_crash(self):
         text = self.notes(ann={"schema_version": 1, "run_id": RUN_ID, "annotations": []})

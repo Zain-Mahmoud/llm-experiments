@@ -82,6 +82,17 @@ Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loa
 - **Researcher notes** (`turn_notes`): paste notes written during the run as `3: text` lines; each appears next to its turn.
 - **Export annotations** downloads `annotations.json`. Move it into the run folder; `harness annotate` loads it next time. The page also autosaves in the browser, but the file is what makes it permanent.
 
+## Model, run date, researcher, annotator
+
+| What | Where it is set | Where it ends up |
+| --- | --- | --- |
+| **Model** | Read automatically for Claude Code and ChatGPT links. For chat runs, `init --model "Sonnet 5"` or `finalize --model ...` (the one at `finalize` wins). `harness import --model` for text. | `record.json` `source.model`, marked `manual` when typed by hand and `unavailable` when nobody gave one |
+| **Run date** | `init` sets it to today. `--date 2026-11-01` corrects it. It must be a real day. | `record.json` `experiment.date` |
+| **Researcher** (who ran it) | `init --researcher "Name"` | `record.json` `experiment.researcher` |
+| **Annotator** (who coded it) | The name box in the annotation page's top bar. It is remembered for the next run on that computer, and a name already in a file is not replaced. | `annotations.json` `annotated_by` |
+
+`--model` is for chat runs. A run recorded through hooks reads its model from the transcript, so `init --model` is refused for it. All four show in the annotation page's top bar and in the archive (`manifest.json` has `run_date`, `researcher` and `annotated_by`; `notes.md` lists them under Run details). The run date is when you started the run, not when you annotated it: each comment already has its own timestamp.
+
 ## What a run folder holds
 
 | File | From | What it is |

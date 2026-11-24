@@ -11,10 +11,11 @@ by the annotation app to a separate ``annotations.json``; see ``annotations.py``
 
 from __future__ import annotations
 
+from datetime import date as _date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from .harness import iso, read_json, write_json
@@ -31,7 +32,18 @@ class Experiment(BaseModel):
     framing: str | None = None
     condition: str | None = None
     run: str | None = None
-    researcher: str | None = None
+    researcher: str | None = None  # who ran the experiment (who annotated it is in annotations.json)
+    date: str | None = None  # the day the run happened, YYYY-MM-DD; `init` sets it to today
+
+    @field_validator("date")
+    @classmethod
+    def _a_real_day(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                _date.fromisoformat(value)
+            except ValueError:
+                raise ValueError(f"date {value!r} is not a day written like 2026-11-24") from None
+        return value
 
 
 class Source(BaseModel):

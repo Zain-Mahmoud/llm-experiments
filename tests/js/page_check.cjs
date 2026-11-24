@@ -32,7 +32,7 @@ function sampleRecord(extra = {}) {
 }
 
 // Build the page the way `harness annotate` does: data injected as window.PRELOAD.
-function boot({ files, core, scenario = read("codebook/scenarios/A.json") } = {}) {
+function boot({ files, core, scenario = read("codebook/scenarios/A.json"), storage = {} } = {}) {
   const preload = files || [
     { name: "record.json", data: sampleRecord() },
     { name: "core.json", data: core || read("codebook/core.json") },
@@ -41,7 +41,10 @@ function boot({ files, core, scenario = read("codebook/scenarios/A.json") } = {}
   const marker = '<script>\n"use strict";';
   const data = JSON.stringify(preload).replace(/</g, "\\u003c");
   const html = HTML.replace(marker, `<script>window.PRELOAD = ${data};</script>\n${marker}`);
-  const dom = new JSDOM(html, { runScripts: "dangerously", url: "http://localhost/a.html", pretendToBeVisual: true });
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously", url: "http://localhost/a.html", pretendToBeVisual: true,
+    beforeParse: w => Object.entries(storage).forEach(([k, v]) => w.localStorage.setItem(k, v)),
+  });
   const w = dom.window;
   w.alerts = [];
   w.alert = m => w.alerts.push(m);
@@ -352,6 +355,41 @@ async function main() {
     const w3 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
       { name: "annotations.json", data: { schema_version: 1, run_id: "r1", annotations: [], simulation_ended_at_turn: 2 } }] });
     check("4 a version 1 file loads with no stop condition", (await exported(w3)).stop_condition === null && (await exported(w3)).simulation_ended_at_turn === 2);
+  }
+
+  // ===== Model, run date, researcher and annotator =====
+  {
+    const labelled = (extra = {}) => sampleRecord({ experiment: { scenario: "A", framing: "neutral", run: "A01",
+      researcher: "Rohil", date: "2026-11-10", ...extra } });
+    const files = (rec, ann) => [{ name: "record.json", data: rec }, { name: "core.json", data: read("codebook/core.json") },
+      { name: "A.json", data: read("codebook/scenarios/A.json") }, ...(ann ? [{ name: "annotations.json", data: ann }] : [])];
+    const status = w => $(w, "status").textContent;
+
+    let w = boot({ files: files(labelled()) });
+    check("5 the top bar shows model, run date and researcher",
+      /chatgpt gpt-x/.test(status(w)) && /run date 2026-11-10/.test(status(w)) && /run by Rohil/.test(status(w)));
+    check("5 a record with none of them shows no empty labels", !/run date|run by/.test(status(boot())));
+    check("5 the annotator box is empty and marked as missing", $(w, "whoBox").value === "" && $(w, "whoBox").classList.contains("todo"));
+    check("5 nobody is annotator until a name is given", (await exported(w)).annotated_by === null);
+
+    type(w, "whoBox", "Dana");
+    check("5 typing a name shows it in the top bar and clears the warning", /annotated by Dana/.test(status(w)) && !$(w, "whoBox").classList.contains("todo"));
+    check("5 the name is exported", (await exported(w)).annotated_by === "Dana");
+    check("5 and remembered in the browser for the next run", w.localStorage.getItem("annotator-name") === "Dana");
+    type(w, "whoBox", "  ");
+    check("5 clearing it exports null", (await exported(w)).annotated_by === null);
+
+    // a remembered name starts a new run; a name already in a file is never replaced by it
+    w = boot({ files: files(labelled()), storage: { "annotator-name": "Dana" } });
+    check("5 a new run starts with the remembered name", $(w, "whoBox").value === "Dana" && (await exported(w)).annotated_by === "Dana");
+    w = boot({ files: files(labelled(), { run_id: "r1", annotated_by: "Alice", annotations: [] }), storage: { "annotator-name": "Dana" } });
+    check("5 a file that already names its annotator keeps that name", $(w, "whoBox").value === "Alice" && (await exported(w)).annotated_by === "Alice");
+    w = boot({ files: files(labelled(), { schema_version: 1, run_id: "r1", annotations: [] }), storage: { "annotator-name": "Dana" } });
+    check("5 a version 1 file gets the remembered name and keeps its content", (await exported(w)).annotated_by === "Dana" && (await exported(w)).schema_version === 2);
+    w = boot({ files: files(labelled(), { run_id: "r1", annotated_by: 42, annotations: [] }) });
+    check("5 a name that is not text is ignored", (await exported(w)).annotated_by === null);
+    check("5 the new-issue form offers the same remembered name",
+      (w = boot({ files: files(labelled()), storage: { "annotator-name": "Dana" } }), $(w, "newCodeBtn").click(), $(w, "cName").value === "Dana"));
   }
 
   const n = finishCount();
