@@ -24,6 +24,7 @@ from .annotate import open_page
 from .capture import write_record
 from .chatgpt_share import import_share_link, is_share_url
 from .codebook import approve, merge_additions
+from .sheet_codebook import DEFAULT_OUT, convert, summary
 from .export import export_run
 from .harness import (
     append_note,
@@ -103,6 +104,12 @@ def _build_parser() -> argparse.ArgumentParser:
     m = cb.add_parser("merge", help="Append the new issue types in annotations.json files to the codebook.")
     m.add_argument("annotations", nargs="+", help="annotations.json file(s) exported from the page.")
     m.set_defaults(handler=_cmd_codebook_merge)
+    f = cb.add_parser("from-sheet", help="Read the workbook's Codebook tab into codebook/universal.json (needs openpyxl).")
+    f.add_argument("workbook", help="The results workbook (.xlsx).")
+    f.add_argument("--tab", default="Codebook", help="Tab to read (default: Codebook).")
+    f.add_argument("--out", help="Where to write it (default: codebook/universal.json).")
+    f.add_argument("--dry-run", action="store_true", help="Read and report; write nothing.")
+    f.set_defaults(handler=_cmd_codebook_from_sheet)
     a = cb.add_parser("approve", help="Mark a pending_review code approved.")
     a.add_argument("code_id")
     a.add_argument("--by", required=True, help="Who approved it.")
@@ -233,6 +240,14 @@ def _cmd_export(args) -> int:
 def _cmd_codebook_merge(args) -> int:
     added = merge_additions([Path(p) for p in args.annotations])
     print(f"added {len(added)} code(s) as pending_review: {', '.join(added)}" if added else "nothing new to merge")
+    return 0
+
+
+def _cmd_codebook_from_sheet(args) -> int:
+    out = Path(args.out) if args.out else DEFAULT_OUT
+    data = convert(args.workbook, out=out, tab=args.tab, write=not args.dry_run)
+    print("\n".join(summary(data)))
+    print("nothing written (--dry-run)" if args.dry_run else f"wrote {out}")
     return 0
 
 

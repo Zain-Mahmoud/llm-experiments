@@ -146,6 +146,18 @@ For things that fit no code, type a free-text **tag** in the box on any turn.
 
 `annotations.json` is `schema_version` 2. Version 1 files still load, and nothing from version 1 was renamed or removed.
 
+### The team's draft universal codebook (not used by the page yet)
+
+The results workbook has a **Codebook** tab: a layered draft (rules, validity, outcome, universal codes, flags, per-scenario end states, framing, inter-rater process) that is marked "nothing here is a team decision until signed off". To bring it into the repo as data:
+
+```bash
+uv run --with openpyxl python -m experiments.cli codebook from-sheet results_all_scenarios.xlsx
+```
+
+This reads the tab and writes `codebook/universal.json` with every code's id, layer, name, values, decision rule, example and sign-off exactly as the sheet has them, plus `options` where the values are a plain `A / B / C` list. It is read-only on the workbook, adds nothing to the project's dependencies (`--with` supplies `openpyxl` for that one command), refuses a tab that isn't the codebook, and can be run again whenever the sheet changes (`--dry-run` just reports). Every code is marked `pending_review`, because none is signed off.
+
+The annotation page still reads only `core.json` (the coding sheet's outcome codes and issue types). `universal.json` is not wired in until the team signs off.
+
 ## Code
 
 ```text

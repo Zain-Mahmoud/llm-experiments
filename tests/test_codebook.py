@@ -27,8 +27,10 @@ class CodebookFileTests(unittest.TestCase):
     def codes(self):
         return [*self.core["outcome_codes"].values(), *self.core["issue_types"].values()]
 
-    def test_there_is_one_codebook_and_no_scenario_files(self):
-        self.assertEqual(sorted(p.name for p in CODEBOOK_ROOT.iterdir()), ["core.json"])
+    def test_there_are_no_scenario_files(self):
+        names = {p.name for p in CODEBOOK_ROOT.iterdir()}
+        self.assertIn("core.json", names)
+        self.assertNotIn("scenarios", names)
 
     def test_every_code_has_the_versioning_fields_and_the_sheets_example(self):
         for e in self.codes():
