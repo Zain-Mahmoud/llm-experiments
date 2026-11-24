@@ -73,19 +73,18 @@ def import_transcript(
 
     exp = Experiment(**(experiment or {}))
 
-    kind = "share_link" if url else "paste"
-    # text from a captured page is "scraped"; text a person pasted in is "manual"
-    how = "scraped" if url else "manual"
+    # Text a person pasted in is "paste" / "manual", even when the chat's address is recorded beside it:
+    # the address says where the chat is, not that the harness read it from there.
     record = Record(
         run_id="",  # filled in once the run directory exists
         experiment=exp,
-        source=Source(kind=kind, platform=platform, model=model, url=url, snapshot_path=SNAPSHOT_NAME),
+        source=Source(kind="paste", platform=platform, model=model, url=url, snapshot_path=SNAPSHOT_NAME),
         turns=[TurnRecord(n=i + 1, role=role, text=body) for i, (role, body) in enumerate(parsed)],
         provenance={
-            "assistant_text": how,
+            "assistant_text": "manual",
             "tool_calls": "unavailable",
             "tokens": "unavailable",
-            "model": "manual" if model else "unavailable",  # a typed name, whether or not a link came with the text
+            "model": "manual" if model else "unavailable",
         },
     )
     return record, "-".join(p for p in (platform, exp.run or exp.scenario) if p) or "import"

@@ -105,12 +105,14 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((rec.source.model, rec.source.platform), ("gpt-test", "chatgpt"))
         self.assertEqual(name, "chatgpt-A01")
 
-    def test_paste_versus_share_link_provenance(self):
+    def test_pasted_text_is_pasted_whether_or_not_the_chats_address_is_recorded(self):
         paste, _ = import_transcript(CHATGPT)
-        link, _ = import_transcript(CHATGPT, url="https://example.com/share/1")
-        self.assertEqual((paste.source.kind, paste.provenance["assistant_text"]), ("paste", "manual"))
-        self.assertEqual((link.source.kind, link.provenance["assistant_text"]), ("share_link", "scraped"))
-        for rec in (paste, link):
+        with_address, _ = import_transcript(CHATGPT, url="https://gemini.google.com/app/abc")
+        for rec in (paste, with_address):
+            self.assertEqual((rec.source.kind, rec.provenance["assistant_text"]), ("paste", "manual"))
+        self.assertIsNone(paste.source.url)
+        self.assertEqual(with_address.source.url, "https://gemini.google.com/app/abc")
+        for rec in (paste, with_address):
             self.assertEqual(rec.provenance["tokens"], "unavailable")
             self.assertEqual(rec.provenance["tool_calls"], "unavailable")
             self.assertTrue(all(t.tool_calls is None and t.tokens is None for t in rec.turns))
