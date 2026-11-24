@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .agent import (
+    CHAT_AGENTS,
     CLAUDE_PERMISSION,
     codex_config_path,
     codex_permission_lines,
@@ -21,7 +23,7 @@ from .agent import (
     hook_settings_path,
     launch_command,
 )
-from .transcript import TokenUsage, parse_transcript, summarize
+from .transcript import TokenUsage, find_codex_rollout, parse_transcript, summarize
 
 RUNS_DIRNAME = "runs"
 TRANSCRIPT_SNAPSHOT = "transcript.jsonl"  # copy of the agent's transcript kept in the run dir
@@ -125,8 +127,9 @@ class RunManifest(BaseModel):
     # Experiment design fields given to `init` (scenario, framing, ...); the
     # allowed keys are the fields of record.Experiment.
     experiment: dict[str, str] = Field(default_factory=dict)
-    # "hooks": captured live from an agent; "import": built from a transcript by `harness import`.
-    source_kind: Literal["hooks", "import"] = "hooks"
+    # "hooks": captured live from an agent; "import": built from a transcript by `harness import`;
+    # "chat": a desktop chat mode, filled at `finalize` from a share link or pasted text.
+    source_kind: Literal["hooks", "import", "chat"] = "hooks"
 
     hook_settings_path: str | None = None
     hook_backup_path: str | None = None
@@ -631,7 +634,7 @@ def create_run(
     name: str | None = None,
     experiment: dict[str, str] | None = None,
 ) -> RunManifest:
-    """Prepare a run in the current directory: hooks and a launch command.
+    """Prepare a run in the current directory: hooks (not for chat modes) and a launch command.
 
     The agent works in the directory the harness was launched from; the harness
     never launches anything itself.
@@ -648,18 +651,25 @@ def create_run(
         workspace=str(workspace),
         run_dir=str(run_dir),
         experiment=experiment or {},
+        source_kind="chat" if agent in CHAT_AGENTS else "hooks",
     )
-    _install_hooks(manifest)
+    if manifest.source_kind == "hooks":
+        _install_hooks(manifest)
 
     manifest.launch_command = launch_command(manifest, workspace)
-    script = run_dir / "launch.sh"
-    script.write_text(
-        "#!/usr/bin/env bash\nset -euo pipefail\n"
-        f"cd {shlex.quote(str(workspace))}\nexec {manifest.launch_command}\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    manifest.launch_script = str(script)
+    if manifest.launch_command and os.name == "nt":
+        script = run_dir / "launch.cmd"
+        script.write_text(f'@echo off\r\ncd /d "{workspace}"\r\n{manifest.launch_command}\r\n', encoding="utf-8")
+        manifest.launch_script = str(script)
+    elif manifest.launch_command:
+        script = run_dir / "launch.sh"
+        script.write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            f"cd {shlex.quote(str(workspace))}\nexec {manifest.launch_command}\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        manifest.launch_script = str(script)
 
     save_manifest(manifest)
     return manifest
@@ -768,6 +778,11 @@ def _transcript_path(manifest: RunManifest, events: list[Event]) -> str | None:
         (str(ev.payload["transcript_path"]) for ev in events if ev.payload.get("transcript_path")),
         None,
     )
+    if not path and manifest.agent == "codex":
+        # No hook reported the session; find it by the folder it ran in.
+        since = _parse_ts(manifest.created_at)
+        found = find_codex_rollout(manifest.workspace, since.timestamp()) if since else None
+        path = str(found) if found else None
     # The agent's own copy can be rotated or deleted; fall back to the snapshot kept in the run.
     snapshot = Path(manifest.run_dir) / TRANSCRIPT_SNAPSHOT
     if (not path or not Path(path).is_file()) and snapshot.is_file():
@@ -824,9 +839,13 @@ def spawn_watcher(run_dir: str | Path) -> int:
 
 def stop_watcher(run_dir: str | Path) -> None:
     pid_file = Path(run_dir) / "watcher.pid"
-    if pid_file.exists():
-        try:
-            os.kill(int(pid_file.read_text(encoding="utf-8").strip()), 15)
-        except ProcessLookupError:
-            pass  # already gone (reboot, crash); finalizing must still work
-        pid_file.unlink()
+    if not pid_file.exists():
+        return
+    try:
+        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
+    except (OSError, ValueError):
+        # Already gone (reboot, crash) or a stale/corrupt pid file. On Windows a
+        # dead pid raises OSError (WinError 87), not ProcessLookupError; either
+        # way, finalizing must still proceed and clear the pid file.
+        pass
+    pid_file.unlink(missing_ok=True)
