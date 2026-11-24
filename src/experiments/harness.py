@@ -70,11 +70,20 @@ def make_run_dir(name: str) -> Path:
 
 
 def resolve_run_id(identifier: str) -> str:
+    """``latest``, a full run id, or any part of one that names a single run (``D03`` for
+    ``20261124-030354-chatgpt-d03``, ignoring case)."""
     root = runs_dir()
+    runs = sorted(p.name for p in root.iterdir() if (p / "run.json").exists()) if root.is_dir() else []
     if identifier == "latest":
-        candidates = sorted(p.name for p in root.iterdir() if (p / "run.json").exists())
-        return candidates[-1]
-    return identifier
+        if not runs:
+            raise ValueError("there are no runs here yet")
+        return runs[-1]
+    if identifier in runs:
+        return identifier
+    matches = [r for r in runs if identifier.lower() in r.lower()]
+    if len(matches) > 1:
+        raise ValueError(f"{identifier!r} matches {len(matches)} runs ({', '.join(matches)}); use more of the name")
+    return matches[0] if matches else identifier
 
 
 def resolve_run(identifier: str) -> Path:

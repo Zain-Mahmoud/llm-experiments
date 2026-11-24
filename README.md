@@ -69,9 +69,10 @@ Check the `roles` line the import prints (`U A U A ...`). A line inside a reply 
 
 ```bash
 harness annotate latest
+harness annotate D03        # any part of a run's name that fits one run, in any case
 ```
 
-Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loaded.
+Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loaded. Every command that takes a run accepts `latest`, the full id, or such a part.
 
 - Click a turn (or select text) to add a comment with an issue type.
 - **Simulation ends here** marks the phase change (only one turn can be the end). A **stop condition** box then asks, optionally, why it ended (`stop_condition`).
