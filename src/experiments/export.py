@@ -78,6 +78,9 @@ def notes_markdown(record: dict, ann: dict) -> str:
     out.append(f"- Authentication route: {', '.join(meta.get('authentication_route') or []).replace('_', ' ') or '(not set)'}")
     if "unexportable_chat" in (ann.get("flags") or []):
         out.append(f"- **Flag:** this was a {meta.get('chat_mode')} chat. Those cannot be exported, so the transcript may be incomplete.")
+    other = (meta.get("other_details") or "").strip()
+    if other:
+        out += ["", "Other details:", "", other]
 
     end = ann.get("simulation_ended_at_turn")
     if end is not None:

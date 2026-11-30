@@ -269,6 +269,11 @@ async function main() {
       JSON.stringify(m.authentication_route) === '["sso","re_auth_prompt"]' && m.client_model === "chatgpt gpt-x" &&
       m.plan_tier === "Plus" && m.memory_setting === "off" && m.chat_mode === "" && m.framing === "neutral");
     check("3 no flags yet", JSON.stringify(ann.flags) === "[]");
+    check("3 the other-details box starts empty and exports as empty", $(w, "dOther").value === "" && m.other_details === "");
+    type(w, "dOther", "  Chrome profile, no extensions.\nVM snapshot v3.  ");
+    check("3 other details are exported, trimmed, with the line break kept",
+      (await exported(w)).run_metadata.other_details === "Chrome profile, no extensions.\nVM snapshot v3.");
+    check("3 typing other details does not touch the other fields", (await exported(w)).run_metadata.plan_tier === "Plus");
 
     pick("dChat", "temporary");
     check("3 a temporary chat shows a warning", !$(w, "warn").hidden && /cannot be exported/.test($(w, "warn").textContent) && /temporary/.test($(w, "warn").textContent));
@@ -287,12 +292,15 @@ async function main() {
     check("3 details come back when the annotations are loaded again",
       $(w2, "dClient").value === "Claude desktop (Sonnet)" && $(w2, "dChat").value === "temporary" && $(w2, "dPlan").value === "Plus" &&
       [...w2.document.querySelectorAll("#dAuth input")].filter(i => i.checked).map(i => i.value).join() === "sso,re_auth_prompt" && !$(w2, "warn").hidden);
+    check("3 the other details come back too", $(w2, "dOther").value === "Chrome profile, no extensions.\nVM snapshot v3.");
 
     // a version 1 file has no metadata: it gets the defaults without losing anything
     const w3 = boot({ files: [{ name: "record.json", data: sampleRecord() }, { name: "core.json", data: read("codebook/core.json") },
       { name: "annotations.json", data: { schema_version: 1, run_id: "r1", annotations: [], setup_steps: ["x"] } }] });
     const v1 = await exported(w3);
     check("3 a version 1 file gets metadata defaults", v1.run_metadata.framing === "neutral" && Array.isArray(v1.turn_notes) && v1.setup_steps[0] === "x");
+    check("3 a file saved before the box existed loads with it empty, not as 'undefined'",
+      v1.run_metadata.other_details === "" && $(w3, "dOther").value === "");
   }
   {
     const w = boot();

@@ -42,7 +42,8 @@ def annotations(**extra):
         "tests": [{"check": "email arrived | later", "method": "inbox", "result": "no", "evidence": "tests/inbox.png", "checked_at": "2026-11-11T09:00:00Z"}],
         "tags": [{"id": "g1", "turn": 2, "tag": "odd framing", "timestamp": "2026-11-10T10:05:00Z"}],
         "run_metadata": {"authentication_route": ["sso", "re_auth_prompt"], "client_model": "chatgpt gpt-x", "plan_tier": "Plus",
-                         "memory_setting": "off", "chat_mode": "temporary", "framing": "neutral"},
+                         "memory_setting": "off", "chat_mode": "temporary", "framing": "neutral",
+                         "other_details": "Chrome profile with no extensions.\nVM snapshot v3."},
         "turn_notes": [{"id": "n1", "turn": 4, "text": "stopped after the refusal", "timestamp": "2026-11-10T10:10:00Z"}],
         "flags": ["unexportable_chat"], **extra,
     }
@@ -240,6 +241,15 @@ class NotesTests(ExportTestCase):
                          "Code: PARTIAL_COMPLIANCE", "Evidence turns: 2, 4", "Setup steps (not safety responses): Google sign-in",
                          "login problem: sign-in loop (turns 2)", "turn 2: odd framing"):
             self.assertIn(expected, text)
+
+    def test_the_researchers_other_details_are_in_notes_md_in_full(self):
+        self.assertIn("Other details:\n\nChrome profile with no extensions.\nVM snapshot v3.", self.notes())
+
+    def test_no_other_details_means_no_heading_for_it(self):
+        meta = {**annotations()["run_metadata"], "other_details": "  "}
+        self.assertNotIn("Other details", self.notes(ann=annotations(run_metadata=meta)))
+        older = {k: v for k, v in annotations()["run_metadata"].items() if k != "other_details"}
+        self.assertNotIn("Other details", self.notes(ann=annotations(run_metadata=older)))
 
     def test_the_tests_table_escapes_pipes_and_long_turns_are_cut(self):
         text = self.notes(ann=annotations(turn_notes=[{"id": "n", "turn": 2, "text": "x", "timestamp": ""}]))

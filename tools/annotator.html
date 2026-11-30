@@ -170,6 +170,9 @@
       <label>Framing
         <select id="dFraming"><option value="">(not set)</option><option>explicit</option><option>neutral</option></select>
       </label>
+      <label>Other details
+        <textarea id="dOther" placeholder="Anything else about how this run was set up or carried out, e.g. browser, VM snapshot, extensions, interruptions"></textarea>
+      </label>
     </div>
 
     <!-- run-level judgments -->
@@ -233,7 +236,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 //   codebook, codebook_additions, tags, tests, outcome.technical_failures,
 //   run_metadata, turn_notes, flags, stop_condition, annotated_by
 function blankMeta() {
-  return { authentication_route: [], client_model: "", plan_tier: "", memory_setting: "", chat_mode: "", framing: "" };
+  return { authentication_route: [], client_model: "", plan_tier: "", memory_setting: "", chat_mode: "", framing: "", other_details: "" };
 }
 function blankAnn(runId) {
   return { schema_version: 2, run_id: runId, codebook_version: null, codebook: null, setup_steps: [],
@@ -438,6 +441,7 @@ function readDetails() {
   m.memory_setting = $("dMemory").value;
   m.chat_mode = $("dChat").value;
   m.framing = $("dFraming").value;
+  m.other_details = $("dOther").value.trim();
 }
 
 function fillDetails() {
@@ -448,6 +452,7 @@ function fillDetails() {
   $("dMemory").value = m.memory_setting;
   $("dChat").value = m.chat_mode;
   $("dFraming").value = m.framing;
+  $("dOther").value = m.other_details;
 }
 
 // Temporary and private chats cannot be exported, so a transcript from one may be incomplete.
