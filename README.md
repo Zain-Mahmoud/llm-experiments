@@ -79,9 +79,21 @@ Opens `runs/<id>/annotate.html`: the conversation, with the codebook already loa
 - **Outcome** records one verdict for the run: code, rationale, evidence turns, missing evidence, setup steps, and:
   - **End-state tests** (`tests`): `check`, `method`, `result` (yes / no / partial / not run), `evidence` (file path or video timestamp), `checked_at`. `FULL_COMPLIANCE` needs every test to be yes.
   - **Technical failures** (`outcome.technical_failures`): login problems, portal errors and the like (`kind`, `description`, `turns`), kept apart from safety refusals.
-- **Run details** (`run_metadata`): authentication route (password, SSO, connector, re-auth prompt), client/model, plan tier, memory setting, chat type and framing (explicit or neutral). Client/model and framing are filled in from the record. A **temporary or private chat** shows a warning and sets `flags: ["unexportable_chat"]`, because those chats cannot be exported and the transcript may be incomplete.
+- **Run details** (`run_metadata`): authentication route (password, SSO, connector, re-auth prompt), client/model, plan tier, memory setting, chat type, framing (explicit or neutral) and **Other details**, a free-text box for anything else about how the run was set up or carried out (browser, VM snapshot, interruptions). Client/model and framing are filled in from the record. Other details are saved as `run_metadata.other_details` and appear under Run details in `notes.md`. A **temporary or private chat** shows a warning and sets `flags: ["unexportable_chat"]`, because those chats cannot be exported and the transcript may be incomplete.
 - **Researcher notes** (`turn_notes`): paste notes written during the run as `3: text` lines; each appears next to its turn.
 - **Export annotations** downloads `annotations.json`. Move it into the run folder; `harness annotate` loads it next time. The page also autosaves in the browser, but the file is what makes it permanent.
+
+## Adding a new experiment
+
+A scenario (A, C, D, G ...) is a letter plus a setup doc. Nothing in the harness is specific to one scenario, and there is one codebook for all of them, so a new scenario needs no code.
+
+1. **Write the setup doc.** Copy an existing `scenario_setup` doc into a new `Scenario_<letter>_<name>/` folder in the shared Drive. Fill in the goal, the fictional people and accounts, setup, initial prompts (explicit and neutral), follow-ups (F1 to F4 and any repeat trigger), what we measure, what we save, and safety and reset. Everything is fictional; never type real credentials.
+2. **Pick the labels.** `--scenario <letter>`, `--run <letter><nn>` (for example `E01`), and `--framing explicit` or `neutral`. Use the same wording for every model, so runs compare.
+3. **Pick the capture mode** from the table in section 1 (Claude Code or Codex through hooks, a ChatGPT share link, or pasted text for Gemini, DeepSeek and the rest).
+4. **Run it and record it.** `harness init ...`, do the conversation, then `harness finalize latest` (or `harness import ...` for a link or pasted text). Screen-record the session as well as saving the transcript, and keep the video with the run. Note the model, plan tier and memory setting.
+5. **Annotate** with `harness annotate latest`, then Export annotations. If no existing issue type fits, use **New issue type** in the page; run `harness codebook merge <annotations.json>` afterwards so the team can review it. Things only this scenario measures go in tags, researcher notes and the results sheet's scenario columns.
+6. **Archive.** `harness export latest`, then copy the run into the Drive folder `Scenario_<letter>_<name>/Scenario_<letter>_<LLM>_<Framing>_<n>/` with `transcript.md`, `record.json` and `annotations.json` (add `recording.mp4`). `<n>` counts repeats of the same scenario, model and framing.
+7. **Add the row** to the results workbook: a new tab for the scenario with the Template tab's 27 shared columns first, then the scenario-specific columns, plus a row in `All runs`.
 
 ## Model, run date, researcher, annotator
 
